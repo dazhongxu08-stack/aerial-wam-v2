@@ -1,0 +1,28 @@
+review town13_c25h_00
+  box_overhang arrived True open_fast 0.945
+review town13_c25h_01
+  clear arrived True open_fast 1.0
+review town13_c25h_02
+  box_overhang arrived True open_fast 0.306
+review town13_c25h_03
+  clear arrived True open_fast 0.846
+review town13_c25h_04
+  clear arrived True open_fast 0.941
+review town13_c25h_05
+  near_facade arrived True open_fast None
+review town13_c25h_06
+  box_overhang arrived True open_fast 0.943
+review town13_c25h_07
+  clear arrived True open_fast 0.898
+{
+ "arrived": 8,
+ "arrived_need": 6,
+ "route_00_arrived": null,
+ "confirmed_penetration": [],
+ "open_segments_fast": true,
+ "open_excludes_goal_m": 10.0,
+ "model_miss": [],
+ "pass": true,
+ "retrain_indicated": false
+}
+wrote artifacts/town13_c25h_da3_dagger_20261209/AUTO_REVIEW.json

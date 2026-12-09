@@ -1,0 +1,467 @@
+{
+ "gate": {
+  "arrived": 8,
+  "arrived_need": 6,
+  "route_00_arrived": null,
+  "confirmed_penetration": [],
+  "open_segments_fast": true,
+  "open_excludes_goal_m": 10.0,
+  "model_miss": [],
+  "pass": true,
+  "retrain_indicated": false
+ },
+ "routes": [
+  {
+   "route_id": "town13_c25h_00",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.6,
+   "steps": 246,
+   "inside_box_steps": 4,
+   "confirmations": [
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 16.4,
+     "surface_z_m": 174.7,
+     "flight_z_m": 201.0,
+     "step": 105,
+     "pos": [
+      2926.7,
+      1851.8,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 17.2,
+     "surface_z_m": 174.7,
+     "flight_z_m": 201.0,
+     "step": 107,
+     "pos": [
+      2925.4,
+      1851.3,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 16.4,
+     "surface_z_m": 174.7,
+     "flight_z_m": 201.0,
+     "step": 108,
+     "pos": [
+      2924.0,
+      1850.9,
+      201.0
+     ]
+    }
+   ],
+   "depth_block": false,
+   "open_m": 307.7,
+   "open_fast_frac": 0.945,
+   "open_excludes_goal_m": 10.0,
+   "reason": "box_overhang"
+  },
+  {
+   "route_id": "town13_c25h_01",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.5,
+   "steps": 283,
+   "inside_box_steps": 0,
+   "confirmations": [],
+   "depth_block": false,
+   "open_m": 229.8,
+   "open_fast_frac": 1.0,
+   "open_excludes_goal_m": 10.0,
+   "reason": "clear"
+  },
+  {
+   "route_id": "town13_c25h_02",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.5,
+   "steps": 294,
+   "inside_box_steps": 3,
+   "confirmations": [
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 171.7,
+     "surface_z_m": 164.8,
+     "flight_z_m": 201.0,
+     "step": 39,
+     "pos": [
+      2285.2,
+      2457.0,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 168.1,
+     "surface_z_m": 165.0,
+     "flight_z_m": 201.0,
+     "step": 40,
+     "pos": [
+      2288.5,
+      2455.3,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 23.8,
+     "surface_z_m": 168.8,
+     "flight_z_m": 201.0,
+     "step": 76,
+     "pos": [
+      2405.0,
+      2423.0,
+      201.0
+     ]
+    }
+   ],
+   "depth_block": false,
+   "open_m": 15.3,
+   "open_fast_frac": 0.306,
+   "open_excludes_goal_m": 10.0,
+   "reason": "box_overhang"
+  },
+  {
+   "route_id": "town13_c25h_03",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.9,
+   "steps": 187,
+   "inside_box_steps": 0,
+   "confirmations": [],
+   "depth_block": false,
+   "open_m": 566.7,
+   "open_fast_frac": 0.846,
+   "open_excludes_goal_m": 10.0,
+   "reason": "clear"
+  },
+  {
+   "route_id": "town13_c25h_04",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.5,
+   "steps": 103,
+   "inside_box_steps": 0,
+   "confirmations": [],
+   "depth_block": false,
+   "open_m": 428.1,
+   "open_fast_frac": 0.941,
+   "open_excludes_goal_m": 10.0,
+   "reason": "clear"
+  },
+  {
+   "route_id": "town13_c25h_05",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.9,
+   "steps": 386,
+   "inside_box_steps": 54,
+   "confirmations": [
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 20.0,
+     "surface_z_m": 152.1,
+     "flight_z_m": 201.0,
+     "step": 18,
+     "pos": [
+      6073.8,
+      2219.1,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 17.4,
+     "surface_z_m": 152.2,
+     "flight_z_m": 201.0,
+     "step": 19,
+     "pos": [
+      6076.2,
+      2220.0,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 170.9,
+     "surface_z_m": 153.1,
+     "flight_z_m": 201.0,
+     "step": 40,
+     "pos": [
+      6118.9,
+      2249.7,
+      201.0
+     ]
+    },
+    {
+     "kind": "near_facade",
+     "forward_center_min_m": 13.6,
+     "surface_z_m": 155.6,
+     "flight_z_m": 201.0,
+     "step": 81,
+     "pos": [
+      6244.6,
+      2290.7,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 18.8,
+     "surface_z_m": 155.6,
+     "flight_z_m": 200.9,
+     "step": 82,
+     "pos": [
+      6244.7,
+      2290.7,
+      200.9
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 93.1,
+     "surface_z_m": 155.6,
+     "flight_z_m": 200.9,
+     "step": 83,
+     "pos": [
+      6245.4,
+      2289.3,
+      200.9
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 27.1,
+     "surface_z_m": 155.8,
+     "flight_z_m": 200.9,
+     "step": 104,
+     "pos": [
+      6267.4,
+      2235.1,
+      200.9
+     ]
+    },
+    {
+     "kind": "near_facade",
+     "forward_center_min_m": 13.6,
+     "surface_z_m": 155.9,
+     "flight_z_m": 200.9,
+     "step": 119,
+     "pos": [
+      6277.2,
+      2215.7,
+      200.9
+     ]
+    },
+    {
+     "kind": "near_facade",
+     "forward_center_min_m": 10.1,
+     "surface_z_m": 156.0,
+     "flight_z_m": 201.0,
+     "step": 137,
+     "pos": [
+      6279.5,
+      2212.7,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 104.7,
+     "surface_z_m": 156.0,
+     "flight_z_m": 201.0,
+     "step": 155,
+     "pos": [
+      6280.0,
+      2211.7,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 29.8,
+     "surface_z_m": 156.0,
+     "flight_z_m": 201.0,
+     "step": 214,
+     "pos": [
+      6296.8,
+      2158.9,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 1000.0,
+     "surface_z_m": 156.0,
+     "flight_z_m": 201.0,
+     "step": 216,
+     "pos": [
+      6296.8,
+      2158.9,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 1000.0,
+     "surface_z_m": 156.1,
+     "flight_z_m": 201.0,
+     "step": 218,
+     "pos": [
+      6297.8,
+      2156.5,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 49.4,
+     "surface_z_m": 188.7,
+     "flight_z_m": 201.0,
+     "step": 342,
+     "pos": [
+      6594.7,
+      2266.5,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 44.4,
+     "surface_z_m": 163.1,
+     "flight_z_m": 201.0,
+     "step": 344,
+     "pos": [
+      6598.0,
+      2269.6,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 41.6,
+     "surface_z_m": 163.1,
+     "flight_z_m": 201.0,
+     "step": 346,
+     "pos": [
+      6599.9,
+      2271.2,
+      201.0
+     ]
+    }
+   ],
+   "depth_block": false,
+   "open_m": 0.0,
+   "open_fast_frac": null,
+   "open_excludes_goal_m": 10.0,
+   "reason": "near_facade"
+  },
+  {
+   "route_id": "town13_c25h_06",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.7,
+   "steps": 356,
+   "inside_box_steps": 48,
+   "confirmations": [
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 36.3,
+     "surface_z_m": 180.0,
+     "flight_z_m": 200.8,
+     "step": 166,
+     "pos": [
+      5587.2,
+      3106.0,
+      200.8
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 41.8,
+     "surface_z_m": 181.2,
+     "flight_z_m": 201.0,
+     "step": 184,
+     "pos": [
+      5588.1,
+      3107.8,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 870.2,
+     "surface_z_m": 181.2,
+     "flight_z_m": 201.0,
+     "step": 202,
+     "pos": [
+      5582.7,
+      3106.2,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 262.3,
+     "surface_z_m": 166.8,
+     "flight_z_m": 201.0,
+     "step": 284,
+     "pos": [
+      5457.5,
+      3108.9,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 369.1,
+     "surface_z_m": 178.0,
+     "flight_z_m": 201.0,
+     "step": 289,
+     "pos": [
+      5455.9,
+      3109.4,
+      201.0
+     ]
+    },
+    {
+     "kind": "box_overhang",
+     "forward_center_min_m": 302.4,
+     "surface_z_m": 178.0,
+     "flight_z_m": 201.0,
+     "step": 294,
+     "pos": [
+      5453.8,
+      3110.9,
+      201.0
+     ]
+    }
+   ],
+   "depth_block": false,
+   "open_m": 302.2,
+   "open_fast_frac": 0.943,
+   "open_excludes_goal_m": 10.0,
+   "reason": "box_overhang"
+  },
+  {
+   "route_id": "town13_c25h_07",
+   "end_reason": "arrived",
+   "arrived": true,
+   "d_final_m": 2.7,
+   "steps": 163,
+   "inside_box_steps": 0,
+   "confirmations": [],
+   "depth_block": false,
+   "open_m": 141.8,
+   "open_fast_frac": 0.898,
+   "open_excludes_goal_m": 10.0,
+   "reason": "clear"
+  }
+ ]
+}

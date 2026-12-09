@@ -1,0 +1,293 @@
+{
+ "history": [
+  {
+   "step": 0,
+   "safe": false,
+   "scenes_ok": false,
+   "segments_ok": false,
+   "flight_false": 0.3459,
+   "static_miss": 0.0317,
+   "static_refuse": 0.0224,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.5809,
+    "missed_block": 0.0,
+    "false_refuse": 0.612,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 40,
+   "safe": false,
+   "scenes_ok": false,
+   "segments_ok": false,
+   "flight_false": 0.2568,
+   "static_miss": 0.0858,
+   "static_refuse": 0.0522,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.4087,
+    "missed_block": 0.0124,
+    "false_refuse": 0.5851,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 80,
+   "safe": false,
+   "scenes_ok": false,
+   "segments_ok": false,
+   "flight_false": 0.2705,
+   "static_miss": 0.0709,
+   "static_refuse": 0.041,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.4232,
+    "missed_block": 0.0083,
+    "false_refuse": 0.5871,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 120,
+   "safe": false,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.2911,
+   "static_miss": 0.0578,
+   "static_refuse": 0.0429,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.3402,
+    "missed_block": 0.0062,
+    "false_refuse": 0.5851,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 160,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3425,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0224,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.2739,
+    "missed_block": 0.0,
+    "false_refuse": 0.5851,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 200,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3425,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0261,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.1535,
+    "missed_block": 0.0,
+    "false_refuse": 0.3568,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 240,
+   "safe": false,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3425,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0299,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.11,
+    "missed_block": 0.0,
+    "false_refuse": 0.2863,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 280,
+   "safe": false,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3562,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0299,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.083,
+    "missed_block": 0.0,
+    "false_refuse": 0.2158,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 320,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3596,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0205,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.1598,
+    "missed_block": 0.0,
+    "false_refuse": 0.4191,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 360,
+   "safe": false,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3493,
+   "static_miss": 0.0261,
+   "static_refuse": 0.028,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0851,
+    "missed_block": 0.0,
+    "false_refuse": 0.2095,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 400,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3562,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0261,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0768,
+    "missed_block": 0.0,
+    "false_refuse": 0.2116,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 440,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3562,
+   "static_miss": 0.0243,
+   "static_refuse": 0.0261,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0975,
+    "missed_block": 0.0,
+    "false_refuse": 0.2095,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 480,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3562,
+   "static_miss": 0.0243,
+   "static_refuse": 0.0261,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0788,
+    "missed_block": 0.0,
+    "false_refuse": 0.1515,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 520,
+   "safe": false,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3493,
+   "static_miss": 0.0261,
+   "static_refuse": 0.028,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0643,
+    "missed_block": 0.0,
+    "false_refuse": 0.0809,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 560,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3562,
+   "static_miss": 0.0243,
+   "static_refuse": 0.0261,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0913,
+    "missed_block": 0.0,
+    "false_refuse": 0.1266,
+    "missed_refuse": 0.0
+   }
+  },
+  {
+   "step": 600,
+   "safe": true,
+   "scenes_ok": true,
+   "segments_ok": true,
+   "flight_false": 0.3562,
+   "static_miss": 0.0261,
+   "static_refuse": 0.0261,
+   "scenes": {},
+   "segments": [],
+   "dagger": {
+    "false_block": 0.0892,
+    "missed_block": 0.0,
+    "false_refuse": 0.1058,
+    "missed_refuse": 0.0
+   }
+  }
+ ],
+ "best": {
+  "step": 560,
+  "safe": true,
+  "scenes_ok": true,
+  "segments_ok": true,
+  "flight_false": 0.3562,
+  "static_miss": 0.0243,
+  "static_refuse": 0.0261,
+  "scenes": {},
+  "segments": [],
+  "dagger": {
+   "false_block": 0.0913,
+   "missed_block": 0.0,
+   "false_refuse": 0.1266,
+   "missed_refuse": 0.0
+  }
+ }
+}
