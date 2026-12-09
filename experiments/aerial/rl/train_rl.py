@@ -225,7 +225,28 @@ def _build_env(env_cfg: Any) -> Any:
             fanout_rgb=bool(_get(env_cfg, "fanout_rgb", False)),
             wam_encode_size=int(_get(env_cfg, "wam_encode_size", 224)),
         ))
-    raise ValueError(f"unknown env backend {backend!r} (expected mock|airsim)")
+    if backend == "carla":
+        from experiments.aerial.rl.env.carla_env import CarlaDroneEnv, CarlaEnvConfig
+
+        return CarlaDroneEnv(CarlaEnvConfig(
+            host=str(_get(env_cfg, "host", "127.0.0.1")),
+            port=int(_get(env_cfg, "port", 2000)),
+            width=int(_get(env_cfg, "width", 224)),
+            height=int(_get(env_cfg, "height", 224)),
+            capture_width=int(_get(env_cfg, "capture_width", 640)),
+            capture_height=int(_get(env_cfg, "capture_height", 360)),
+            step_hz=float(_get(env_cfg, "step_hz", 5.0)),
+            fov_deg=float(_get(env_cfg, "fov_deg", 90.0)),
+            town=str(_get(env_cfg, "town", "Town12")),
+            grab_depth=bool(_get(env_cfg, "grab_depth", True)),
+            body_radius_m=float(_get(env_cfg, "body_radius_m", 1.0)),
+            depth_block=bool(_get(env_cfg, "depth_block", False)),
+            max_fwd_mps=float(_get(env_cfg, "max_fwd_mps", 5.0)),
+            snap_road_m=float(_get(env_cfg, "snap_road_m", 40.0)),
+            tile_stream_m=float(_get(env_cfg, "tile_stream_m", 12000.0)),
+            seed=int(_get(env_cfg, "seed", 0)),
+        ))
+    raise ValueError(f"unknown env backend {backend!r} (expected mock|airsim|carla)")
 
 
 def _build_dynamics(dyn_cfg: Any, *, success_dist_m: float, wm_cfg: Any = None) -> Any:

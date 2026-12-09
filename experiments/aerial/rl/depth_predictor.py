@@ -7,6 +7,7 @@ The real ``_DepthHead`` is loaded lazily inside ``from_checkpoint``.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 from collections import deque
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any, Deque, Dict, Optional
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 from experiments.aerial.rl.depth_geometry import CONE_KEYS, azimuth_clearances, cone_clearances
 from experiments.aerial.rl.env.obs import Observation
@@ -122,6 +125,44 @@ class DepthMinPredictor:
             mod.eval()
             pred._office_scale = mod
         pred._office_meter = None
+        pred._sky_lift = None
+        lift_spec = payload.get("sky_lift")
+        if isinstance(lift_spec, dict) and (lift_spec.get("state") or lift_spec.get("rule")):
+            from experiments.aerial.rl.sky_lift import SkyLift
+
+            lift = SkyLift()
+            state = lift_spec.get("state")
+            if state:
+                lift.load_state_dict(state)
+            rule = lift_spec.get("rule")
+            if isinstance(rule, dict):
+                lift.rule = {
+                    "frac": float(rule["frac"]),
+                    "lum": float(rule["lum"]),
+                    "lift_to": float(rule["lift_to"]),
+                    "depth_cut": float(rule["depth_cut"]),
+                }
+            lift.to(device).eval()
+            pred._sky_lift = lift
+        pred._feature_probe = None
+        probe_spec = payload.get("feature_probe")
+        if isinstance(probe_spec, dict) and probe_spec.get("state"):
+            from experiments.aerial.rl.feature_probe import FeatureProbe
+
+            probe = FeatureProbe.from_spec(probe_spec)
+            probe.to(device).eval()
+            probe.attach(model)
+            pred._feature_probe = probe
+        pred._depth_correct = None
+        correct_spec = payload.get("depth_correct")
+        if isinstance(correct_spec, dict) and correct_spec.get("state"):
+            from experiments.aerial.rl.depth_correct import DepthCorrect
+
+            correct = DepthCorrect(max_log=float(correct_spec.get("max_log", 1.5)))
+            correct.load_state_dict(correct_spec["state"])
+            correct.to(device).eval()
+            correct.attach(model)
+            pred._depth_correct = correct
         meter_spec = payload.get("office_meter")
         if isinstance(meter_spec, dict) and meter_spec.get("state"):
             from experiments.aerial.rl.office_meter_field import OfficeMeterField
@@ -131,25 +172,49 @@ class DepthMinPredictor:
             meter.to(device)
             meter.eval()
             pred._office_meter = meter
+        pred.infer_hw = None
         return pred
 
     def reset(self) -> None:
         self._hist.clear()
         self.last_depth = None
 
-    def _run_depth_head(self, obs: Observation) -> Optional[np.ndarray]:
-        """Push ``obs.rgb`` into history; return 2-D D̂ or None if unloaded/empty."""
+    def _run_depth_head(self, obs: Observation, rgb: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
+        """Push one frame into history; return 2-D D̂ or None if unloaded/empty.
+
+        ``infer_hw`` is ``(height, width)``, both multiples of 14. It runs the
+        network at that size and keeps the decoder grid. The 224 checkpoint
+        path is unchanged when ``infer_hw`` is None.
+        """
         if self._model is None:
             self.last_depth = None
             return None
         import torch
 
-        rgb = np.asarray(obs.rgb, dtype=np.uint8)
-        target = int(getattr(self._model, "image_size", 0) or 0)
-        if target > 0 and rgb.shape[:2] != (target, target):
-            import cv2  # lazy: only when resizing for DA3 / mismatched capture
+        rgb = np.asarray(obs.rgb if rgb is None else rgb, dtype=np.uint8)
+        infer_hw = getattr(self, "infer_hw", None)
+        if infer_hw:
+            th, tw = int(infer_hw[0]), int(infer_hw[1])
+            if rgb.shape[0] != th or rgb.shape[1] != tw:
+                import cv2
 
-            rgb = cv2.resize(rgb, (target, target), interpolation=cv2.INTER_LINEAR)
+                rgb = cv2.resize(rgb, (tw, th), interpolation=cv2.INTER_LINEAR)
+            # Assign directly. nn.Module hasattr is false until the attribute exists,
+            # and the head squashes any other grid back to 224 when the flag is absent.
+            self._model.keep_input_size = True
+            seen = getattr(self, "_logged_depth_tags", None)
+            if seen is None:
+                seen = set()
+                self._logged_depth_tags = seen
+            if "frame" not in seen:
+                seen.add("frame")
+                logger.info("DA3 frame %dx%d", tw, th)
+        else:
+            target = int(getattr(self._model, "image_size", 0) or 0)
+            if target > 0 and rgb.shape[:2] != (target, target):
+                import cv2  # lazy: only when resizing for DA3 / mismatched capture
+
+                rgb = cv2.resize(rgb, (target, target), interpolation=cv2.INTER_LINEAR)
         self._hist.append(rgb)
         # Pad left with the oldest frame if history is still warming up.
         frames = list(self._hist)
@@ -161,18 +226,121 @@ class DepthMinPredictor:
         fp16 = str(self.device).startswith("cuda") and os.environ.get("AERIAL_DA3_FP16") == "1"
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16, enabled=fp16):
             depth, _ = self._model.predict_from_window(tensor.to(self.device))
+            self._log_depth_span("raw", depth.detach())
             rgb_t = torch.from_numpy(frames[-1]).to(depth.device)
+            if getattr(self, "_depth_correct", None) is not None:
+                depth = self._depth_correct.correct_depth(depth, rgb_t.unsqueeze(0))
+            # Both adapters are convolutional and follow the depth grid, so a
+            # larger input uses the same metric correction as the 224 path.
             if self._office_scale is not None:
                 depth, _ = self._office_scale(rgb_t.unsqueeze(0), depth)
             if self._office_meter is not None:
                 depth, _ = self._office_meter(rgb_t.unsqueeze(0), depth)
+            if getattr(self, "_sky_lift", None) is not None:
+                depth = self._sky_lift(rgb_t.unsqueeze(0), depth)
+            if getattr(self, "_feature_probe", None) is not None:
+                depth = self._feature_probe(depth)
+            self._log_depth_span("metric", depth.detach())
         out = depth.squeeze(0).detach().float().cpu().numpy()
         scale = float(self.forward_scale)
         exponent = float(self.forward_exponent)
         if scale != 1.0 or exponent != 1.0:
             out = scale * np.power(np.clip(out, 0.0, None), exponent)
+        if infer_hw and not getattr(self, "hw_meter_bypass", False):
+            hw = getattr(self, "hw_meter", None)
+            if hw is not None:
+                # Camera-fit meters. The 224 median match pulls this grid back to
+                # the compressed checkpoint scale, so the two are not combined.
+                meter_s, meter_e = float(hw[0]), float(hw[1])
+                out = meter_s * np.power(np.clip(out, 0.0, None), meter_e)
+                seen = getattr(self, "_logged_depth_tags", None)
+                if seen is None:
+                    seen = set()
+                    self._logged_depth_tags = seen
+                if "hw_meter" not in seen:
+                    seen.add("hw_meter")
+                    logger.info("DA3 camera meters scale %.4f exponent %.3f", meter_s, meter_e)
+            else:
+                ref = self._checkpoint_meters(np.asarray(obs.rgb, np.uint8))
+                out = self._match_median(out, ref)
+        self._log_depth_span("scaled", out)
         self.last_depth = out
         return out
+
+    def _checkpoint_meters(self, frame: np.ndarray) -> np.ndarray:
+        """One 224 forward, the same square input the checkpoint was tuned on."""
+        import torch
+
+        target = int(getattr(self._model, "image_size", 224) or 224)
+        img = np.asarray(frame, np.uint8)
+        if img.shape[0] != target or img.shape[1] != target:
+            import cv2
+
+            img = cv2.resize(img, (target, target), interpolation=cv2.INTER_LINEAR)
+        fp16 = str(self.device).startswith("cuda") and os.environ.get("AERIAL_DA3_FP16") == "1"
+        self._model.keep_input_size = False
+        try:
+            tensor = torch.from_numpy(img).unsqueeze(0).unsqueeze(0)
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16, enabled=fp16):
+                depth, _ = self._model.predict_from_window(tensor.to(self.device))
+                rgb_t = torch.from_numpy(img).to(depth.device)
+                if getattr(self, "_depth_correct", None) is not None:
+                    depth = self._depth_correct.correct_depth(depth, rgb_t.unsqueeze(0))
+                if self._office_scale is not None:
+                    depth, _ = self._office_scale(rgb_t.unsqueeze(0), depth)
+                if self._office_meter is not None:
+                    depth, _ = self._office_meter(rgb_t.unsqueeze(0), depth)
+                if getattr(self, "_sky_lift", None) is not None:
+                    depth = self._sky_lift(rgb_t.unsqueeze(0), depth)
+        finally:
+            if getattr(self, "infer_hw", None):
+                self._model.keep_input_size = True
+        out = depth.squeeze(0).detach().float().cpu().numpy()
+        scale = float(self.forward_scale)
+        exponent = float(self.forward_exponent)
+        if scale != 1.0 or exponent != 1.0:
+            out = scale * np.power(np.clip(out, 0.0, None), exponent)
+        return out
+
+    def _match_median(self, fine: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        a = fine[np.isfinite(fine) & (fine > 0)]
+        b = ref[np.isfinite(ref) & (ref > 0)]
+        if a.size == 0 or b.size == 0:
+            return fine
+        ratio = float(np.median(b) / max(float(np.median(a)), 1e-3))
+        ratio = min(40.0, max(0.25, ratio))
+        prev = getattr(self, "_meter_ratio", None)
+        if prev is not None:
+            ratio = 0.8 * float(prev) + 0.2 * ratio
+        self._meter_ratio = ratio
+        n = int(getattr(self, "_align_n", 0)) + 1
+        self._align_n = n
+        if n == 1 or n % 100 == 0:
+            logger.info(
+                "DA3 meter x%.2f (224 p50=%.1f, fine p50=%.1f)",
+                ratio, float(np.median(b)), float(np.median(a)),
+            )
+        return fine * np.float32(ratio)
+
+    def _log_depth_span(self, tag: str, depth) -> None:
+        seen = getattr(self, "_logged_depth_tags", None)
+        if seen is None:
+            seen = set()
+            self._logged_depth_tags = seen
+        if tag in seen:
+            return
+        seen.add(tag)
+        d = np.asarray(depth.detach().float().cpu().numpy() if hasattr(depth, "detach") else depth, np.float32)
+        d = np.squeeze(d)
+        finite = d[np.isfinite(d) & (d > 0)]
+        if finite.size == 0:
+            logger.info("DA3 depth %s empty shape=%s", tag, tuple(d.shape))
+            return
+        logger.info(
+            "DA3 depth %s shape=%s min=%.2f p10=%.2f p50=%.2f p90=%.2f max=%.2f",
+            tag, tuple(d.shape), float(finite.min()), float(np.percentile(finite, 10)),
+            float(np.median(finite)), float(np.percentile(finite, 90)), float(finite.max()),
+        )
 
     def _min_from_depth(self, d: np.ndarray) -> Optional[float]:
         finite = d[np.isfinite(d) & (d > 0)]
@@ -188,9 +356,9 @@ class DepthMinPredictor:
             return None
         return cones
 
-    def predict_depth(self, obs: Observation) -> Optional[np.ndarray]:
+    def predict_depth(self, obs: Observation, rgb: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
         """Full D̂ map for open-vocab back-projection (eval / debug)."""
-        return self._run_depth_head(obs)
+        return self._run_depth_head(obs, rgb=rgb)
 
     def predict_min(self, obs: Observation) -> Optional[float]:
         """Push ``obs.rgb`` into history; return min ``D̂`` or None if unloaded."""

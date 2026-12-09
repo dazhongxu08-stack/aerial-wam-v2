@@ -235,6 +235,8 @@ def stack_windows(paths: List[Path], horizon: int, input_depth: str = "da3",
     n_keep = n_drop = n_no_env = 0
     for p in paths:
         ep = load_episode(p)
+        if input_depth == "gt" and "da3_depth56" not in ep and "depth56" in ep:
+            ep["da3_depth56"] = np.asarray(ep["depth56"])
         if "da3_depth56" not in ep or len(ep["state"]) < 2:
             continue
         if need_env and "env" not in ep:
@@ -395,6 +397,10 @@ def main() -> int:
                          "episodes on routes without a map are dropped")
     ap.add_argument("--geo-clear-m", type=float, default=1.0)
     ap.add_argument("--geo-inflate-m", type=float, default=1.0)
+    ap.add_argument("--open-subgoal-m", type=float, default=0.0,
+                    help="if >0, dgoal is the best closing of a subgoal on the open depth column nearest the "
+                         "final goal (open_subgoal.py). The network still sees the final goal. 0 keeps the "
+                         "straight-line label. Do not combine with --path-goal-m or --geo-top-dir")
     ap.add_argument("--init-ckpt", default="", help="start from this checkpoint (same horizon/hidden/history)")
     ap.add_argument("--sem-keepout", action="store_true",
                     help="add the keep-out mask input + keep-out head, trained on synthetic objects "
@@ -516,6 +522,19 @@ def main() -> int:
                     return None
             return relabel_path_goal(ep, w, _m)
 
+    if args.open_subgoal_m > 0:
+        if args.path_goal_m > 0 or args.geo_top_dir:
+            raise SystemExit("--open-subgoal-m is its own progress label")
+        from experiments.aerial.rl.open_subgoal import relabel_open_subgoal
+        prev_relabel = relabel
+
+        def relabel(p: Path, ep: Dict, w: Dict[str, np.ndarray], _prev=prev_relabel, _m=float(args.open_subgoal_m)):
+            if _prev is not None:
+                w = _prev(p, ep, w)
+                if w is None:
+                    return None
+            return relabel_open_subgoal(ep, w, ahead_m=_m)
+
     tr = stack_windows(tr_paths, args.horizon, args.input_depth, frame_offsets, args.hist_actions,
                        shore, args.min_inland_m, args.shore_weight, relabel, need_env=args.env_feat,
                        route_of=route_of if args.balance_routes else None, visible_m=args.visible_m)
@@ -550,6 +569,11 @@ def main() -> int:
         tr = add_goal_contrast(tr, float(args.path_goal_m))
         if va is not None and "pose" in va:
             del va["pose"]
+    if args.open_subgoal_m > 0 and "dgoal_valid" in tr:
+        alive = tr["dgoal_valid"] > 0
+        logger.info("open subgoal %.0fm dgoal med %+.2f frac closer %.2f",
+                    args.open_subgoal_m, float(np.median(tr["dgoal"][alive])),
+                    float((tr["dgoal"][alive] < 0).mean()))
     if args.geo_top_dir:
         logger.info("geodesic labels: %s fields %d", geo_n, len(fields))
     n_tr = len(tr["depth"])

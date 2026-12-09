@@ -6,9 +6,11 @@ macro sequences (straight, yaw then forward, turn toward goal then forward,
 yaw only, strafe, climb, descend, smooth noise), and every label is what the
 simulator returned. Collision ends the episode (one contact per episode).
 
-Train routes only (``outdoor_complex_od_train.json``). Each episode starts
-with the nose rotated a random amount off the goal bearing so facade-ahead
-states are common.
+Train routes only (``outdoor_complex_od_train.json`` by default). Each episode
+starts with the nose rotated a random amount off the goal bearing so
+facade-ahead states are common. ``--backend carla`` collects in CARLA and
+skips the AirSim inland mask. ``--fwd-step-m 5`` samples a 25 m/s forward
+cap at 5 Hz without changing the default ``LIMITS`` the frozen flight imports.
 
 Per step it stores the RGB frame (JPEG), GT depth block-min pooled to 56x56
 (float16), GT five-cone clearances and the center-band column profile at full
@@ -59,45 +61,64 @@ def goal_bearing_body(pos: np.ndarray, yaw: float, goal: np.ndarray) -> float:
     return wrap(math.atan2(d[1], d[0]) - yaw)
 
 
+def _cruise_m(rng: np.random.Generator, lim: np.ndarray) -> float:
+    """One forward step. The default cap stays uniform on 0.4–1.0 m.
+
+    A larger forward cap (5 m = 25 m/s at 5 Hz) spends most samples in the
+    cruise band and keeps a slower band so a short step can outrank a hit.
+    """
+    hi = float(lim[0])
+    if hi <= float(LIMITS[0]) + 1e-9:
+        return float(rng.uniform(0.4, 1.0))
+    if float(rng.random()) < 0.72:
+        return float(rng.uniform(0.84, 1.0) * hi)
+    return float(rng.uniform(0.16, 0.48) * hi)
+
+
 def sample_macro(
-    rng: np.random.Generator, k: int, bearing: float, name: Optional[str] = None
+    rng: np.random.Generator,
+    k: int,
+    bearing: float,
+    name: Optional[str] = None,
+    limits: Optional[np.ndarray] = None,
 ) -> Tuple[str, np.ndarray]:
+    lim = LIMITS if limits is None else np.asarray(limits, dtype=np.float64)
     if name is None:
         name = str(rng.choice(MACROS, p=MACRO_P))
     a = np.zeros((k, 4), dtype=np.float64)
     if name == "fwd":
-        a[:, 0] = rng.uniform(0.4, 1.0)
+        a[:, 0] = _cruise_m(rng, lim)
     elif name == "yaw_fwd":
         m = int(rng.integers(1, 5))
-        a[:m, 3] = rng.choice([-1.0, 1.0]) * rng.uniform(0.15, 1.0) * LIMITS[3]
+        a[:m, 3] = rng.choice([-1.0, 1.0]) * rng.uniform(0.15, 1.0) * lim[3]
         a[:m, 0] = rng.uniform(0.0, 0.25)
-        a[m:, 0] = rng.uniform(0.4, 1.0)
+        a[m:, 0] = _cruise_m(rng, lim)
     elif name == "goal_turn_fwd":
         left = bearing
         for t in range(k):
-            step = float(np.clip(left, -LIMITS[3], LIMITS[3]))
+            step = float(np.clip(left, -lim[3], lim[3]))
             if abs(left) > 0.05:
                 a[t, 3] = step
                 a[t, 0] = rng.uniform(0.0, 0.25)
                 left -= step
             else:
-                a[t, 0] = rng.uniform(0.4, 1.0)
+                a[t, 0] = _cruise_m(rng, lim)
     elif name == "yaw_only":
-        a[:, 3] = rng.choice([-1.0, 1.0]) * rng.uniform(0.1, 1.0) * LIMITS[3]
+        a[:, 3] = rng.choice([-1.0, 1.0]) * rng.uniform(0.1, 1.0) * lim[3]
         a[:, 0] = rng.uniform(0.0, 0.2)
     elif name == "strafe":
-        a[:, 1] = rng.choice([-1.0, 1.0]) * rng.uniform(0.2, 1.0) * LIMITS[1]
+        a[:, 1] = rng.choice([-1.0, 1.0]) * rng.uniform(0.2, 1.0) * lim[1]
         a[:, 0] = rng.uniform(0.0, 0.4)
     elif name == "climb":
-        a[:, 2] = rng.uniform(0.25, 1.0) * LIMITS[2]
+        a[:, 2] = rng.uniform(0.25, 1.0) * lim[2]
         a[:, 0] = rng.uniform(0.0, 0.5)
     elif name == "descend":
-        a[:, 2] = -rng.uniform(0.25, 0.75) * LIMITS[2]
+        a[:, 2] = -rng.uniform(0.25, 0.75) * lim[2]
         a[:, 0] = rng.uniform(0.0, 0.5)
     elif name == "hover":
         pass
     elif name == "spin":
-        a[:, 3] = rng.choice([-1.0, 1.0]) * rng.uniform(0.3, 1.0) * LIMITS[3]
+        a[:, 3] = rng.choice([-1.0, 1.0]) * rng.uniform(0.3, 1.0) * lim[3]
     elif name == "back":
         m = int(rng.integers(3, k + 1))
         a[:m, 0] = -rng.uniform(0.2, 0.6) * BACK_LIMIT
@@ -105,9 +126,9 @@ def sample_macro(
         u = np.zeros(4)
         for t in range(k):
             u = 0.7 * u + 0.3 * rng.normal(0.0, 1.0, size=4)
-            a[t] = np.tanh(u) * LIMITS
-    a[:, 0] = np.clip(a[:, 0], -BACK_LIMIT if name == "back" else 0.0, LIMITS[0])
-    return name, np.clip(a, -LIMITS, LIMITS)
+            a[t] = np.tanh(u) * lim
+    a[:, 0] = np.clip(a[:, 0], -BACK_LIMIT if name == "back" else 0.0, lim[0])
+    return name, np.clip(a, -lim, lim)
 
 
 def pool_min(depth: np.ndarray, out: int = 56) -> np.ndarray:
@@ -220,7 +241,13 @@ def run_episode(
     while len(buf) < int(args.max_steps):
         k = int(rng.choice([6, 8, 10]))
         p = obs.position
-        name, seq = sample_macro(rng, k, goal_bearing_body(p, float(obs.state[6]), goal))
+        lim = None
+        if float(getattr(args, "fwd_step_m", 0.0) or 0.0) > 0.0:
+            lim = LIMITS.copy()
+            lim[0] = float(args.fwd_step_m)
+        name, seq = sample_macro(
+            rng, k, goal_bearing_body(p, float(obs.state[6]), goal), limits=lim,
+        )
         mid = MACROS.index(name)
         for a in seq:
             buf.action[-1] = np.asarray(a, dtype=np.float32)
@@ -261,12 +288,16 @@ def run_episode(
 
 
 def review_episode(buf: EpisodeBuffer, meta: Dict[str, Any], regions: Any, mask: Any) -> Tuple[bool, List[str]]:
-    from experiments.aerial.phase3_unified.region_geometry import classify_spawn_xy, path_inland_metrics
-
     reasons: List[str] = []
     xyz = np.stack(buf.state)[:, :3].astype(np.float64)
     if int(meta.get("steps", 0)) < 3:
         reasons.append("too_short")
+    if regions is None:
+        if meta.get("end_reason") == "altitude_out":
+            reasons.append("altitude_out")
+        return not reasons, reasons
+    from experiments.aerial.phase3_unified.region_geometry import classify_spawn_xy, path_inland_metrics
+
     if meta.get("end_reason") == "left_city":
         reasons.append("left_city")
     if path_inland_metrics(xyz.tolist(), regions)["path_min_inland_m"] < 80.0:
@@ -315,6 +346,10 @@ def main() -> int:
     ap.add_argument("--facade-m", type=float, default=15.0)
     ap.add_argument("--max-episodes", type=int, default=100000)
     ap.add_argument("--seed", type=int, default=20260930)
+    ap.add_argument("--backend", default="", choices=("", "airsim", "carla"),
+                    help="empty keeps the AirSim collector. carla uses the config town and skips the AirSim mask")
+    ap.add_argument("--fwd-step-m", type=float, default=0.0,
+                    help="forward cap in meters per step. 0 keeps LIMITS (1 m). 5 m is 25 m/s at 5 Hz")
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s")
@@ -331,11 +366,26 @@ def main() -> int:
     routes = ann["episodes"]
     if any(r.get("complexity_meta", {}).get("split") != "train" for r in routes):
         raise SystemExit("refusing: annotation contains non-train routes")
-    regions = load_regions()
-    mask = UrbanMask(root / args.urban_mask, 0.0) if args.urban_mask else None
+    backend = args.backend or "airsim"
+    if backend == "carla":
+        regions = None
+        mask = None
+    else:
+        regions = load_regions()
+        mask = UrbanMask(root / args.urban_mask, 0.0) if args.urban_mask else None
     cfg = yaml.safe_load((root / args.config).read_text()) or {}
     env_cfg = dict(cfg.get("env") or {})
-    env_cfg.update({"backend": "airsim", "step_hz": 5.0, "grab_depth": True})
+    env_cfg.update({"backend": backend, "step_hz": 5.0, "grab_depth": True})
+    if float(args.fwd_step_m) > 0.0:
+        env_cfg["max_fwd_mps"] = float(args.fwd_step_m) * 5.0
+        if backend == "carla":
+            # Town13 cast_ray misses buildings the depth camera sees.
+            env_cfg["depth_block"] = True
+        logger.info(
+            "forward cap %.2f m/step (%.1f m/s); lateral and yaw stay on the frozen limits; depth_block=%s",
+            float(args.fwd_step_m), float(args.fwd_step_m) * 5.0,
+            bool(env_cfg.get("depth_block", False)),
+        )
     env = _build_env(env_cfg)
 
     out = root / args.out_dir
@@ -346,6 +396,18 @@ def main() -> int:
         if review_path.is_file()
         else {"episodes": [], "macros": list(MACROS), "args": vars(args)}
     )
+    if backend == "carla" and float(args.fwd_step_m) > 0.0:
+        review["cruise"] = {
+            "fwd_step_m": float(args.fwd_step_m),
+            "cruise_mps": float(args.fwd_step_m) * 5.0,
+            "step_hz": 5.0,
+            "input_depth": "gt",
+            "model_note": (
+                "Actions are stored in meters. The frozen consequence model divides by "
+                "LIMITS [1, 0.4, 0.4, 0.314], so a 5 m forward step is network input 5. "
+                "Do not copy these weights onto shorew03_krs6."
+            ),
+        }
     ep_idx = len(review["episodes"])
     rng = np.random.default_rng(int(args.seed) + ep_idx)
     t0 = time.time()

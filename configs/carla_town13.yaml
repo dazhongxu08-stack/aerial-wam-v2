@@ -1,0 +1,17 @@
+# Town13 flight. Arrival numbers from this file are not the AirSim city baseline
+# and are not the Town12 runs.
+# Start the server with: ./CarlaUE4.sh -RenderOffScreen -nosound -carla-rpc-port=2000
+# Do not add -quality-level=Low. Low plus off-screen rendering segfaults when a camera opens.
+env:
+  backend: carla
+  host: 127.0.0.1
+  port: 2000
+  town: Town13
+  width: 224
+  height: 224
+  step_hz: 5.0
+  fov_deg: 90
+  grab_depth: true
+  health_check: false
+  seed: 0
+  max_fwd_mps: 25.0

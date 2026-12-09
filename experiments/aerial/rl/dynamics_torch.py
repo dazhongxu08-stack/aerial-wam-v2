@@ -716,7 +716,9 @@ class DA3DepthHead(nn.Module):
         )
         out = self.decoder(feats, H, W, patch_start_idx=0)
         depth = out["depth"][:, 0]  # (B, S=1, H, W) → (B, H, W); exp-activated > 0
-        if depth.shape[-2:] != (self.image_size, self.image_size):
+        # keep_input_size leaves the decoder grid alone. The checkpoint size is
+        # 224; a larger 14-aligned input otherwise gets squashed back to that square.
+        if not getattr(self, "keep_input_size", False) and depth.shape[-2:] != (self.image_size, self.image_size):
             depth = F.interpolate(
                 depth.unsqueeze(1),
                 size=(self.image_size, self.image_size),

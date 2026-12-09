@@ -1,0 +1,211 @@
+{
+ "map": "Town13",
+ "where": "Short chords beside tall buildings for a 25 m/s consequence collect. Not the AirSim city set and not the 10 km eval.",
+ "cruise_z_m": 201.0,
+ "fwd_step_m": 5.0,
+ "cruise_mps": 25.0,
+ "val_route_ids": [
+  "town13_c25h_00",
+  "town13_c25h_01",
+  "town13_c25h_02",
+  "town13_c25h_03",
+  "town13_c25h_04",
+  "town13_c25h_05",
+  "town13_c25h_06",
+  "town13_c25h_07"
+ ],
+ "episodes": [
+  {
+   "route_id": "town13_c25h_00",
+   "pos": [
+    [
+     3216.0,
+     2194.1,
+     201.0
+    ],
+    [
+     2894.3,
+     1720.9,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -2.1677824910530576,
+    -2.1677824910530576
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 572.3
+   }
+  },
+  {
+   "route_id": "town13_c25h_01",
+   "pos": [
+    [
+     6317.3,
+     5084.4,
+     201.0
+    ],
+    [
+     5769.2,
+     5504.0,
+     201.0
+    ]
+   ],
+   "yaw": [
+    2.4882225999373913,
+    2.4882225999373913
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 690.3
+   }
+  },
+  {
+   "route_id": "town13_c25h_02",
+   "pos": [
+    [
+     2202.6,
+     2453.5,
+     201.0
+    ],
+    [
+     2632.8,
+     2707.3,
+     201.0
+    ]
+   ],
+   "yaw": [
+    0.5331025580888298,
+    0.5331025580888298
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 499.5
+   }
+  },
+  {
+   "route_id": "town13_c25h_03",
+   "pos": [
+    [
+     2644.7,
+     1916.8,
+     201.0
+    ],
+    [
+     2231.8,
+     1541.6,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -2.4039984564216197,
+    -2.4039984564216197
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 557.9
+   }
+  },
+  {
+   "route_id": "town13_c25h_04",
+   "pos": [
+    [
+     -3695.9,
+     4143.2,
+     201.0
+    ],
+    [
+     -3258.4,
+     4148.6,
+     201.0
+    ]
+   ],
+   "yaw": [
+    0.012367822712271253,
+    0.012367822712271253
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 437.6
+   }
+  },
+  {
+   "route_id": "town13_c25h_05",
+   "pos": [
+    [
+     5999.7,
+     2196.8,
+     201.0
+    ],
+    [
+     6657.8,
+     2248.7,
+     201.0
+    ]
+   ],
+   "yaw": [
+    0.07876754513608043,
+    0.07876754513608043
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 660.2
+   }
+  },
+  {
+   "route_id": "town13_c25h_06",
+   "pos": [
+    [
+     5724.0,
+     2774.7,
+     201.0
+    ],
+    [
+     5430.1,
+     3329.6,
+     201.0
+    ]
+   ],
+   "yaw": [
+    2.0578828936131677,
+    2.0578828936131677
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 627.9
+   }
+  },
+  {
+   "route_id": "town13_c25h_07",
+   "pos": [
+    [
+     3154.5,
+     700.7,
+     201.0
+    ],
+    [
+     2927.0,
+     356.0,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -2.153996299409168,
+    -2.153996299409168
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 413.1
+   }
+  }
+ ]
+}
