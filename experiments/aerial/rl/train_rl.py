@@ -242,6 +242,7 @@ def _build_env(env_cfg: Any) -> Any:
             body_radius_m=float(_get(env_cfg, "body_radius_m", 1.0)),
             depth_block=bool(_get(env_cfg, "depth_block", False)),
             max_fwd_mps=float(_get(env_cfg, "max_fwd_mps", 5.0)),
+            max_accel_mps2=float(_get(env_cfg, "max_accel_mps2", 0.0)),
             snap_road_m=float(_get(env_cfg, "snap_road_m", 40.0)),
             tile_stream_m=float(_get(env_cfg, "tile_stream_m", 12000.0)),
             seed=int(_get(env_cfg, "seed", 0)),

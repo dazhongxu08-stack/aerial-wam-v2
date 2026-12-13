@@ -37,6 +37,26 @@ CLEARANCE_STOP_M = 2.0
 # this margin.
 TUBE_MARGIN_M = 1.0
 TUBE_POOL = 4
+G_MPS2 = 9.80665
+
+
+def response_velocity(v, v_cmd, vel_response: float, dt: float, max_accel_mps2: float = 0.0):
+    """Velocity after one step: halfway to the command, then the acceleration cap.
+
+    ``max_accel_mps2`` 0 keeps the first-order response alone, which lets a
+    25 m/s step halve its speed in 0.2 s. A positive cap limits the 3-D change
+    per step to ``max_accel_mps2 * dt``, which also bounds how fast the path
+    can bend.
+    """
+    v = np.asarray(v, dtype=np.float64)
+    out = v + float(vel_response) * (np.asarray(v_cmd, dtype=np.float64) - v)
+    cap = float(max_accel_mps2) * float(dt)
+    if cap > 0.0:
+        dv = out - v
+        n = float(np.linalg.norm(dv))
+        if n > cap:
+            out = v + dv * (cap / n)
+    return out
 
 
 def clearance_allow_m(clear_m: float, body_radius_m: float = 1.0) -> float:
@@ -212,6 +232,9 @@ class CarlaEnvConfig:
     # Flights that do not set this keep the ray-only check.
     depth_block: bool = False
     vel_response: float = 0.5
+    # 0 keeps the first-order response only. A positive value caps the 3-D
+    # velocity change per step, for example 2 g.
+    max_accel_mps2: float = 0.0
     # Forward clip. 5 m/s matches MAX_BODY_VELOCITY. A cruise run can raise it
     # without changing the consequence model's trained action range.
     max_fwd_mps: float = 5.0
@@ -474,10 +497,9 @@ class CarlaDroneEnv:
         cvx, cvy, cvz_ned, _yaw_rate = body_delta_to_velocity_ned(cmd, self._yaw, dt)
         # First-order velocity response. Without it a brake command (minus the
         # current velocity) flips the sign every step and the speed never drops.
-        a = float(self.config.vel_response)
-        vx = self._vx + a * (cvx - self._vx)
-        vy = self._vy + a * (cvy - self._vy)
-        vz = self._vz + a * (-cvz_ned - self._vz)
+        vx, vy, vz = (float(v) for v in response_velocity(
+            (self._vx, self._vy, self._vz), (cvx, cvy, -cvz_ned),
+            float(self.config.vel_response), dt, float(self.config.max_accel_mps2)))
         vz_ned = -vz
         yaw0 = float(self._yaw)
         self._yaw = math.atan2(math.sin(self._yaw + float(cmd[3])), math.cos(self._yaw + float(cmd[3])))

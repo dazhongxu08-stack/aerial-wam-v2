@@ -1,0 +1,298 @@
+{
+ "map": "Town13",
+ "where": "Eval-only 1.2-2 km city routes with a long open stretch, for 100 m/s at 2 g. Never train on these.",
+ "cruise_z_m": 201.0,
+ "episodes": [
+  {
+   "route_id": "town13_long_00",
+   "pos": [
+    [
+     4150.5,
+     1976.7,
+     201.0
+    ],
+    [
+     3016.2,
+     2841.2,
+     201.0
+    ]
+   ],
+   "yaw": [
+    2.4903792929183477,
+    2.4903792929183477
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1426.2,
+    "map_path_m": 1667.1,
+    "open_run_m": 656.4
+   }
+  },
+  {
+   "route_id": "town13_long_01",
+   "pos": [
+    [
+     2199.1,
+     2795.1,
+     201.0
+    ],
+    [
+     3951.1,
+     2197.5,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -0.328725030330732,
+    -0.328725030330732
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1851.2,
+    "map_path_m": 2505.8,
+    "open_run_m": 836.5
+   }
+  },
+  {
+   "route_id": "town13_long_02",
+   "pos": [
+    [
+     3157.0,
+     514.1,
+     201.0
+    ],
+    [
+     2232.7,
+     1295.2,
+     201.0
+    ]
+   ],
+   "yaw": [
+    2.4399759349665766,
+    2.4399759349665766
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1210.2,
+    "map_path_m": 1666.3,
+    "open_run_m": 773.7
+   }
+  },
+  {
+   "route_id": "town13_long_03",
+   "pos": [
+    [
+     6295.1,
+     5724.3,
+     201.0
+    ],
+    [
+     5626.7,
+     3982.6,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -1.9372352554518213,
+    -1.9372352554518213
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1865.6,
+    "map_path_m": 2014.9,
+    "open_run_m": 969.0
+   }
+  },
+  {
+   "route_id": "town13_long_04",
+   "pos": [
+    [
+     -4380.2,
+     3597.9,
+     201.0
+    ],
+    [
+     -4194.3,
+     5450.2,
+     201.0
+    ]
+   ],
+   "yaw": [
+    1.4707303885880962,
+    1.4707303885880962
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1861.6,
+    "map_path_m": 1863.2,
+    "open_run_m": 1863.2
+   }
+  },
+  {
+   "route_id": "town13_long_05",
+   "pos": [
+    [
+     2440.7,
+     1556.4,
+     201.0
+    ],
+    [
+     3866.7,
+     359.6,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -0.698240653864258,
+    -0.698240653864258
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1861.7,
+    "map_path_m": 2378.6,
+    "open_run_m": 791.0
+   }
+  },
+  {
+   "route_id": "town13_long_06",
+   "pos": [
+    [
+     4655.9,
+     2183.2,
+     201.0
+    ],
+    [
+     3824.9,
+     1022.9,
+     201.0
+    ]
+   ],
+   "yaw": [
+    -2.19229964773515,
+    -2.19229964773515
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1427.2,
+    "map_path_m": 1515.8,
+    "open_run_m": 1082.3
+   }
+  },
+  {
+   "route_id": "town13_long_07",
+   "pos": [
+    [
+     -4103.5,
+     4330.5,
+     201.0
+    ],
+    [
+     -3714.6,
+     5728.7,
+     201.0
+    ]
+   ],
+   "yaw": [
+    1.2995058769838808,
+    1.2995058769838808
+   ],
+   "complexity_meta": {
+    "split": "holdout",
+    "map": "Town13",
+    "chord_m": 1451.2,
+    "map_path_m": 1451.2,
+    "open_run_m": 1451.2
+   }
+  }
+ ],
+ "search_log": [
+  {
+   "try": 0,
+   "chord_m": 1426,
+   "path_m": 1667,
+   "open_run_m": 656,
+   "verts": 18,
+   "keep": true,
+   "plan_s": 0.4
+  },
+  {
+   "try": 1,
+   "chord_m": 1851,
+   "path_m": 2506,
+   "open_run_m": 837,
+   "verts": 23,
+   "keep": true,
+   "plan_s": 1.1
+  },
+  {
+   "try": 2,
+   "chord_m": 1974,
+   "path_m": 2172,
+   "open_run_m": 449,
+   "verts": 20,
+   "keep": false,
+   "plan_s": 0.9
+  },
+  {
+   "try": 3,
+   "chord_m": 1210,
+   "path_m": 1666,
+   "open_run_m": 774,
+   "verts": 16,
+   "keep": true,
+   "plan_s": 0.6
+  },
+  {
+   "try": 4,
+   "chord_m": 1866,
+   "path_m": 2015,
+   "open_run_m": 969,
+   "verts": 11,
+   "keep": true,
+   "plan_s": 0.8
+  },
+  {
+   "try": 5,
+   "chord_m": 1862,
+   "path_m": 1863,
+   "open_run_m": 1863,
+   "verts": 3,
+   "keep": true,
+   "plan_s": 0.2
+  },
+  {
+   "try": 6,
+   "chord_m": 1862,
+   "path_m": 2379,
+   "open_run_m": 791,
+   "verts": 20,
+   "keep": true,
+   "plan_s": 0.8
+  },
+  {
+   "try": 7,
+   "chord_m": 1427,
+   "path_m": 1516,
+   "open_run_m": 1082,
+   "verts": 11,
+   "keep": true,
+   "plan_s": 0.2
+  },
+  {
+   "try": 8,
+   "chord_m": 1451,
+   "path_m": 1451,
+   "open_run_m": 1451,
+   "verts": 2,
+   "keep": true,
+   "plan_s": 0.2
+  }
+ ]
+}

@@ -890,9 +890,17 @@ def capture_depth(image: np.ndarray, width: int, height: int) -> np.ndarray:
 def depth_prefix_ok(
     cands: np.ndarray, depth: np.ndarray, state: np.ndarray, hfov_deg: float, vfov_deg: float,
     body_radius_m: float, dt: float, vel_response: float = 0.5, n_steps: int = 2,
-    half_deg: float = 8.0, up_deg: Optional[float] = None,
+    half_deg: float = 8.0, up_deg: Optional[float] = None, max_accel_mps2: float = 0.0,
+    max_brake_steps: int = 200, trust_m: float = 0.0,
 ) -> np.ndarray:
     """True when the first lagged steps stay inside the depth-block window.
+
+    With ``max_accel_mps2`` > 0 the velocity follows the env's capped response,
+    and after the ``n_steps`` prefix the check continues with a full brake
+    until the speed is gone. Every coast segment, viewed in the current camera
+    from where it starts, must pass the same window.
+    ``trust_m`` > 0 stops the brake check once the coast is that far out; the
+    map speed cap covers the rest of the stop.
 
     The tested segment is the one ``CarlaEnv.step`` will fly: velocity moves
     halfway from its current value to the command. A small strafe while still
@@ -900,24 +908,38 @@ def depth_prefix_ok(
     Both segments are viewed in the current camera, the second from where the
     first ends. The test is ``CarlaEnv._depth_block``'s ``motion_allow_m``.
     """
-    from experiments.aerial.rl.env.carla_env import camera_points, motion_allow_m
+    from experiments.aerial.rl.env.carla_env import camera_points, motion_allow_m, response_velocity
 
     cands = np.asarray(cands, np.float64)
     st = np.asarray(state, np.float64)
     ok = np.ones(len(cands), dtype=bool)
     a = float(vel_response)
     points = camera_points(depth, hfov_deg, vfov_deg)
+    cap = float(max_accel_mps2)
     for i, seq in enumerate(cands):
         vx, vy, vz = float(st[3]), float(st[4]), float(st[5])
         yaw = float(st[6])
         yaw_cam = yaw
         at = np.zeros(3)
-        for t in range(min(int(n_steps), len(seq))):
-            dx, dy, dz, dyaw = (float(seq[t, k]) for k in range(4))
+        prefix = min(int(n_steps), len(seq))
+        total = prefix + (int(max_brake_steps) if cap > 0.0 else 0)
+        for t in range(total):
+            if t < prefix:
+                dx, dy, dz, dyaw = (float(seq[t, k]) for k in range(4))
+            else:
+                if vx * vx + vy * vy + vz * vz < 0.05 ** 2:
+                    break
+                if trust_m > 0.0 and float(np.linalg.norm(at)) > float(trust_m):
+                    break
+                dx = dy = dz = dyaw = 0.0
             c, s = math.cos(yaw), math.sin(yaw)
-            vx = vx + a * ((c * dx - s * dy) / dt - vx)
-            vy = vy + a * ((s * dx + c * dy) / dt - vy)
-            vz = vz + a * (dz / dt - vz)
+            cmd = ((c * dx - s * dy) / dt, (s * dx + c * dy) / dt, dz / dt)
+            if cap > 0.0:
+                vx, vy, vz = (float(v) for v in response_velocity((vx, vy, vz), cmd, a, dt, cap))
+            else:
+                vx = vx + a * (cmd[0] - vx)
+                vy = vy + a * (cmd[1] - vy)
+                vz = vz + a * (cmd[2] - vz)
             sx, sy, sz = vx * dt, vy * dt, vz * dt
             cc, ss = math.cos(yaw_cam), math.sin(yaw_cam)
             fwd, right = cc * sx + ss * sy, -ss * sx + cc * sy
@@ -1039,6 +1061,27 @@ def main() -> int:
                          "This is a geometric rule, recorded separately from the model's survival pick")
     ap.add_argument("--speed-ladder", action="store_true",
                     help="with --fwd-step-m, also score straight 1-5 m steps and 3-5 m shallow arcs")
+    ap.add_argument("--map-step-m", type=float, default=0.0,
+                    help="if >0, add forward candidates above 25 m/s up to this many m/step; each must pass "
+                         "the CARLA building-box stop check. Needs --max-accel-g")
+    ap.add_argument("--map-clear-m", type=float, default=5.0)
+    ap.add_argument("--corner-turn-deg", type=float, default=0.0,
+                    help="with --map-path, cap fast speed to slow to 25 m/s at path vertices turning this much")
+    ap.add_argument("--map-z-margin-m", type=float, default=0.0,
+                    help="count building boxes whose top/bottom is within this of the flight height")
+    ap.add_argument("--map-path", action="store_true",
+                    help="replace each route with an A* path through the building boxes; needs "
+                         "--map-step-m and --polyline-ahead-m")
+    ap.add_argument("--fast-prog-steps", type=int, default=0,
+                    help="if >0 and a fast candidate is allowed, rank by the closest approach within this "
+                         "many steps instead of the whole horizon")
+    ap.add_argument("--map-interior-m", type=float, default=20.0,
+                    help="within this distance of a building box the speed stays at or below 25 m/s")
+    ap.add_argument("--depth-trust-m", type=float, default=0.0,
+                    help="if >0, the depth pick checks the brake coast only this far out")
+    ap.add_argument("--max-accel-g", type=float, default=0.0,
+                    help="if >0, cap the env's velocity change per step at this many g and check the "
+                         "depth pick through a full brake. 0 keeps the first-order response")
     ap.add_argument("--surv-dist-m", type=float, default=0.0,
                     help="if >0, the survival gate uses the collision probability before this many "
                          "metres of horizontal travel instead of the horizon end. 0 keeps the horizon")
@@ -1272,8 +1315,34 @@ def main() -> int:
         env_cfg["max_fwd_mps"] = float(args.fwd_step_m) * 5.0
     if args.depth_block:
         env_cfg["depth_block"] = True
+    if float(args.max_accel_g) > 0.0:
+        from experiments.aerial.rl.env.carla_env import G_MPS2
+
+        env_cfg["max_accel_mps2"] = float(args.max_accel_g) * G_MPS2
+        logger.info("acceleration cap %.2f g (%.2f m/s^2); the depth pick checks the full brake",
+                    float(args.max_accel_g), env_cfg["max_accel_mps2"])
+    if args.map_path and (float(args.map_step_m) <= 0.0 or float(args.polyline_ahead_m) <= 0.0):
+        raise SystemExit("--map-path needs --map-step-m and --polyline-ahead-m")
+    if float(args.map_step_m) > 0.0:
+        if float(args.max_accel_g) <= 0.0:
+            raise SystemExit("--map-step-m needs --max-accel-g")
+        env_cfg["max_fwd_mps"] = max(float(env_cfg.get("max_fwd_mps", 5.0)), float(args.map_step_m) * 5.0)
     env = _build_env(env_cfg)
+    if abs(float(getattr(getattr(env, "config", None), "max_accel_mps2", 0.0))
+           - float(env_cfg.get("max_accel_mps2", 0.0))) > 1e-6:
+        raise SystemExit("env did not take max_accel_mps2")
     step_hz = 5.0
+    box_map = None
+    if float(args.map_step_m) > 0.0:
+        from experiments.aerial.rl.map_speed import BoxMap, load_carla_boxes
+
+        env._connect()
+        box_map = BoxMap(load_carla_boxes(env._world), z_margin_m=float(args.map_z_margin_m))
+        logger.info("map speed: %d building boxes, fast candidates to %.0f m/step, clear %.1f m, "
+                    "25 m/s within %.0f m of a box", len(box_map.boxes), float(args.map_step_m),
+                    float(args.map_clear_m), float(args.map_interior_m))
+    if float(args.depth_trust_m) > 0.0:
+        logger.info("depth pick checks the brake coast to %.0f m", float(args.depth_trust_m))
 
     out = root / args.out_dir
     out.mkdir(parents=True, exist_ok=True)
@@ -1357,6 +1426,13 @@ def main() -> int:
         if hasattr(env, "align_route"):
             pos, _ = env.align_route(pos, float(r["yaw"][0]))
             start, goal = pos[0].copy(), pos[-1].copy()
+        if args.map_path:
+            from experiments.aerial.rl.map_speed import plan_path
+
+            pos = plan_path(box_map, start, goal)
+            logger.info("%s map path: %d vertices, %.0f m (chord %.0f m)", r["route_id"], len(pos),
+                        float(np.sum(np.linalg.norm(np.diff(pos[:, :2], axis=0), axis=1))),
+                        float(np.linalg.norm(goal[:2] - start[:2])))
         ref_len = float(np.sum(np.linalg.norm(np.diff(pos, axis=0), axis=1)))
 
         def mline_dist(xy: np.ndarray, a: np.ndarray = start[:2].copy(), b: np.ndarray = goal[:2].copy()) -> float:
@@ -1498,6 +1574,13 @@ def main() -> int:
                     for lname, lseq in speed_ladder(H, float(act_lim[0])):
                         cands.append(lseq)
                         names.append(lname)
+                if box_map is not None:
+                    from experiments.aerial.rl.map_speed import fast_candidates
+
+                    for hname, hseq in fast_candidates(H, float(args.map_step_m), 1.0 / step_hz,
+                                                       float(env.config.max_accel_mps2)):
+                        cands.append(hseq)
+                        names.append(hname)
                 if args.alt_fix and state[2] > goal[2] + 1.0:
                     name, seq = sample_macro(rng, H, bearing, name="descend")
                     cands.append(seq)
@@ -1582,9 +1665,26 @@ def main() -> int:
                         depth_img = np.asarray(raw if raw is not None else obs.depth, np.float32)
                     geom = depth_prefix_ok(
                         cands, depth_img, state, hfov, vfov,
-                        float(cfg.body_radius_m), 1.0 / step_hz, float(cfg.vel_response), n_steps=2)
+                        float(cfg.body_radius_m), 1.0 / step_hz, float(cfg.vel_response), n_steps=2,
+                        max_accel_mps2=float(getattr(cfg, "max_accel_mps2", 0.0)),
+                        trust_m=float(args.depth_trust_m))
                     depth_blocked = int((allowed & ~geom).sum())
                     allowed = allowed & geom
+                fast = np.zeros(len(cands), dtype=bool)
+                map_blocked = 0
+                if box_map is not None:
+                    from experiments.aerial.rl.map_speed import corner_speed_cap, fast_ok
+
+                    corner_cap = float("inf")
+                    if args.map_path and float(args.corner_turn_deg) > 0.0:
+                        corner_cap = corner_speed_cap(pos, state[:2], float(env.config.max_accel_mps2),
+                                                      float(np.radians(float(args.corner_turn_deg))))
+                    mok, fast = fast_ok(cands, state, box_map, 1.0 / step_hz, float(env.config.vel_response),
+                                        float(env.config.max_accel_mps2), d_here, float(args.approach_m),
+                                        clear_m=float(args.map_clear_m), interior_m=float(args.map_interior_m),
+                                        corner_cap_mps=corner_cap)
+                    map_blocked = int((allowed & ~mok).sum())
+                    allowed = allowed & mok
                 if float(args.approach_m) > 0.0 and d_here <= float(args.approach_m):
                     dx_cap = approach_dx_cap(
                         d_here, float(args.approach_m), float(args.approach_gain),
@@ -1610,6 +1710,16 @@ def main() -> int:
                             s, p, fwd_clear = score(list(dhist), list(ahist), state, goal, prev, cands,
                                                     np.asarray(obs.rgb), pose_hist)
                             aim, subgoal_source = goal, "goal_fallback"
+                if fast.any():
+                    s = np.where(fast, 1.0, s)
+                    if (allowed & fast).any():
+                        k = int(args.fast_prog_steps) or int(cands.shape[1])
+                        if args.map_path:
+                            from experiments.aerial.rl.map_speed import path_progress
+
+                            p = path_progress(candidate_waypoints(cands, state, k)[:, -1], pos)
+                        else:
+                            p = closest_progress(cands[:, :k], state, goal)
                 if float(args.approach_m) > 0.0 and d_here <= float(args.approach_m):
                     p = closest_progress(cands, state, goal)
                 if (args.escape_after_s > 0 and step >= escape_until
@@ -1884,6 +1994,7 @@ def main() -> int:
                               "speed": round(math.hypot(float(state[3]), float(state[4])), 2),
                               "mem_blocked": mem_blocked, "seen_blocked": seen_blocked,
                               "depth_blocked": int(depth_blocked),
+                              "map_blocked": int(map_blocked),
                               "depth_override": bool(depth_override),
                               "cand_family": names, "cand_surv": np.round(s, 3).tolist(),
                               "cand_pred_prog": np.round(p, 2).tolist(), "cand_allowed": allowed.tolist()})
