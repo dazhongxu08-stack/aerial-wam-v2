@@ -42,6 +42,11 @@ def build(cfg: Dict[str, Any], base: Path) -> MissionRunner:
             if bc.get(key):
                 bc[key] = _path(base, str(bc[key]))
         backend = LumosDogBackend(**bc)
+    elif kind == "d5":
+        from .backends.d5_camera import D5CameraBackend
+        if bc.get("calib"):
+            bc["calib"] = _path(base, str(bc["calib"]))
+        backend = D5CameraBackend(**bc)
     elif kind == "fake":
         import numpy as np
 
@@ -53,6 +58,10 @@ def build(cfg: Dict[str, Any], base: Path) -> MissionRunner:
         raise ValueError(f"unknown backend {kind}")
 
     dc = dict(cfg.get("depth") or {"type": "sensor"})
+    scale = getattr(backend, "metric_scale", None)
+    if scale is not None and dc.get("metric_scale") is None and dc.get("type") in ("da3_ckpt", "vis_dpth"):
+        dc["metric_scale"] = scale
+        dc.setdefault("invalid_m", getattr(backend, "invalid_m", 30.0))
     if dc["type"] == "da3":
         from .nav.depth import Da3Depth
         depth = Da3Depth(_path(base, dc["path"]), device=dc.get("device", "cuda"))

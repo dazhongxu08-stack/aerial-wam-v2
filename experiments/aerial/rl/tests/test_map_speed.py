@@ -128,3 +128,90 @@ def test_corner_cap_holds_back_fast_candidates():
     allowed, fast = fast_ok(_fwd(20.0), _state(25.0), BoxMap(np.zeros((0, 7))), DT, 0.5, A, 5000.0, 30.0,
                             corner_cap_mps=30.0)
     assert fast.all() and not allowed.any()
+
+
+def test_vegetation_slice_keeps_thin_trunks_and_only_the_occupied_columns():
+    from experiments.aerial.rl.map_speed import slice_vegetation_boxes
+
+    thin = _box(0.0, 40.0, ex=1.5, ey=1.5, z=190.0, ez=20.0)
+    fat = _box(0.0, 0.0, ex=10.0, ey=10.0, z=190.0, ez=20.0)
+    below = _box(0.0, 80.0, ex=10.0, ey=10.0, z=50.0, ez=5.0)
+    boxes = np.array([thin, fat, below])
+
+    def trunk(xy):
+        return np.hypot(xy[:, 0], xy[:, 1]) <= 1.5
+
+    out, stats = slice_vegetation_boxes(boxes, 201.0, 10.0, 2.0, 8.0, trunk)
+    assert stats["thin"] == 1 and stats["fat"] == 1 and stats["below"] == 1 and not stats["fallback"]
+    assert any(np.allclose(row[:2], [0.0, 40.0]) and row[3] == 1.5 for row in out)
+    m = BoxMap(out, z_margin_m=10.0)
+    assert m.clearance(np.array([[0.0, 0.0, 201.0]]))[0] == 0.0
+    assert m.clearance(np.array([[8.0, 8.0, 201.0]]))[0] > 5.0
+
+
+def test_vegetation_slice_keeps_the_box_when_every_ray_misses():
+    from experiments.aerial.rl.map_speed import slice_vegetation_boxes
+
+    fat = np.array([_box(0.0, 0.0, ex=10.0, ey=10.0)])
+    out, stats = slice_vegetation_boxes(fat, 201.0, 10.0, 2.0, 8.0, lambda xy: np.zeros(len(xy), dtype=bool))
+    assert stats["fallback"] and len(out) == 1 and out[0, 3] == 10.0
+
+
+def test_vegetation_slice_follows_a_yawed_box():
+    from experiments.aerial.rl.map_speed import slice_vegetation_boxes
+
+    fat = np.array([[0.0, 0.0, 190.0, 10.0, 2.0, 20.0, math.pi / 2.0]])
+    out, stats = slice_vegetation_boxes(
+        fat, 201.0, 10.0, 2.0, 8.0, lambda xy: (np.abs(xy[:, 0]) <= 1.5) & (np.abs(xy[:, 1]) <= 1.5))
+    assert not stats["fallback"] and len(out)
+    m = BoxMap(out, z_margin_m=10.0)
+    assert m.clearance(np.array([[0.0, 0.0, 201.0]]))[0] == 0.0
+    assert m.clearance(np.array([[0.0, 8.0, 201.0]]))[0] > 5.0
+
+
+def test_perturb_boxes_keeps_bottoms_and_drops_a_fraction():
+    from experiments.aerial.rl.map_speed import perturb_boxes
+
+    boxes = np.array([_box(float(i) * 50.0, 0.0, z=185.0, ez=15.0) for i in range(2000)])
+    low = perturb_boxes(boxes, 0, top_under_m=6.0)
+    assert np.allclose(low[:, 2] - low[:, 5], 170.0)
+    assert (low[:, 2] + low[:, 5] <= 200.0 + 1e-9).all() and (low[:, 2] + low[:, 5] < 199.0).any()
+    assert abs(len(perturb_boxes(boxes, 0, drop_frac=0.2)) - 1600) < 80
+    moved = perturb_boxes(boxes, 0, shift_m=10.0)[:, :2] - boxes[:, :2]
+    assert np.allclose(np.linalg.norm(moved, axis=1), 10.0) and np.allclose(moved, moved[0])
+
+
+def test_seen_map_adds_only_unexplained_surfaces_and_blocks_the_path():
+    from experiments.aerial.rl.map_speed import SeenMap, path_blocked
+
+    prior = BoxMap(np.array([_box(30.0, -40.0, ex=5.0, ey=5.0)]))
+    seen = SeenMap(prior)
+    wall = np.array([[20.0, r, u] for r in np.linspace(-3.0, 3.0, 13) for u in (-1.0, 0.0, 1.0)])
+    mapped = np.array([[30.0, -40.0, 0.0]] * 5)
+    far = np.array([[80.0, 0.0, 0.0]] * 5)
+    assert not seen.add(np.vstack([wall, mapped, far]), _state(0.0))
+    new = seen.add(np.vstack([wall, mapped, far]), _state(0.0))
+    assert new and all(16.0 <= (i + 0.5) * 4.0 <= 24.0 for i, _ in new)
+    assert len(seen.map.boxes) == 1 + len(seen.cells)
+    poly = np.array([[0.0, 0.0, 200.0], [300.0, 0.0, 200.0]])
+    cells = BoxMap(seen.cell_boxes(seen.cells, 200.0))
+    assert path_blocked(poly, cells, 0.0, 100.0, 6.0)
+    assert not path_blocked(poly, cells, 40.0, 100.0, 6.0)
+    assert not seen.add(wall, _state(0.0))
+
+
+def test_plan_leaves_a_tree_ringed_start_and_relaxes_before_the_straight_line():
+    ring = [_box(10.0 * math.cos(a), 10.0 * math.sin(a), ex=1.5, ey=1.5) for a in np.linspace(0, 2 * math.pi, 24)[:-1]]
+    gap = [_box(150.0, y, ex=2.0, ey=2.0) for y in np.arange(-300.0, 301.0, 14.0)]
+    m = BoxMap(np.array(ring + gap))
+    poly = plan_path(m, np.array([0.0, 0.0, 200.0]), np.array([300.0, 0.0, 200.0]))
+    assert len(poly) > 2
+    mid = poly[(poly[:, 0] > 60.0) & (poly[:, 0] < 240.0)]
+    assert len(mid) == 0 or m.clearance(mid).min() >= 2.0
+
+
+def test_plan_can_report_no_path_instead_of_the_straight_line():
+    wall = BoxMap(np.array([_box(150.0, 0.0, ex=2.0, ey=400.0)]))
+    s, g = np.array([0.0, 0.0, 200.0]), np.array([300.0, 0.0, 200.0])
+    assert len(plan_path(wall, s, g)) == 2
+    assert plan_path(wall, s, g, straight_fallback=False) is None

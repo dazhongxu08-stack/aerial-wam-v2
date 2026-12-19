@@ -378,6 +378,39 @@ def goal_arc(bearing: float, k: int, dx: float, yaw_cap: float) -> np.ndarray:
     return a
 
 
+def velocity_yaw_limit_rad(speed_mps: float, max_accel_mps2: float, dt: float) -> float:
+    """Largest yaw step that keeps the nose with the velocity.
+
+    Lateral acceleration can rotate a velocity vector by ``a dt / v`` in one
+    step. A faster yaw swings the depth band onto a surface the vehicle is not
+    yet flying toward.
+    """
+    speed = abs(float(speed_mps))
+    if speed < 1.0 or float(max_accel_mps2) <= 0.0 or float(dt) <= 0.0:
+        return float("inf")
+    return float(max_accel_mps2) * float(dt) / speed
+
+
+def spread_yaw_to_velocity(seq: np.ndarray, yaw_max: float) -> np.ndarray:
+    """Move yaw that exceeds ``yaw_max`` onto the following steps.
+
+    A goal turn sampled at the action limit puts the whole bearing on the first
+    step. At 80 m/s that is an 18° snap, and the velocity can rotate about 3°.
+    The horizon still turns through the same angle, one flyable step at a time.
+    """
+    a = np.array(seq, dtype=np.float64, copy=True)
+    if not math.isfinite(float(yaw_max)) or float(yaw_max) <= 0.0:
+        return a
+    cap = abs(float(yaw_max))
+    carry = 0.0
+    for t in range(len(a)):
+        left = float(a[t, 3]) + carry
+        step = float(np.clip(left, -cap, cap))
+        a[t, 3] = step
+        carry = left - step
+    return a
+
+
 def smooth_turn(seq: np.ndarray, move_dx: float, yaw_cap: float) -> np.ndarray:
     """Keep a turn candidate moving: yawing steps advance at least ``move_dx`` and yaw at most ``yaw_cap``.
 
@@ -705,6 +738,25 @@ def polyline_lookahead(poly: np.ndarray, xy: np.ndarray, s_cursor: float, ahead_
     return point, cursor, target
 
 
+def aim_at_range(origin_xy: np.ndarray, steer, distance_m: float, z: float) -> np.ndarray:
+    """Point along the steer direction, ``distance_m`` from the vehicle.
+
+    The lookahead point supplies direction only. Speed scoring uses the
+    remaining route length, so a short steer point is not the destination.
+    """
+    origin = np.asarray(origin_xy, np.float64)[:2]
+    steer_a = np.asarray(steer, np.float64)
+    delta = steer_a[:2] - origin
+    norm = float(np.hypot(delta[0], delta[1]))
+    dist = max(0.0, float(distance_m))
+    if norm < 1e-3 or dist <= norm + 1e-6:
+        if steer_a.shape[0] > 2:
+            return np.array([steer_a[0], steer_a[1], steer_a[2]], np.float64)
+        return np.array([origin[0], origin[1], float(z)], np.float64)
+    step = delta / norm
+    return np.array([origin[0] + step[0] * dist, origin[1] + step[1] * dist, float(z)], np.float64)
+
+
 def survival_at_distance(surv: np.ndarray, cands: np.ndarray, dist_m: float) -> np.ndarray:
     """Survival through the first step whose horizontal travel reaches ``dist_m``.
 
@@ -887,6 +939,28 @@ def capture_depth(image: np.ndarray, width: int, height: int) -> np.ndarray:
     return cv2.resize(img, (int(width), int(height)), interpolation=cv2.INTER_NEAREST)
 
 
+def capture_depth_min(image: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Shrink a depth map onto the capture grid and keep the nearest source pixel.
+
+    Nearest-neighbour resize can skip the pixel that sets the forward line, and
+    the line then reads long. Each capture cell keeps the minimum of the source
+    pixels that land in it.
+    """
+    img = np.asarray(image, np.float32)
+    width, height = int(width), int(height)
+    if img.shape == (height, width):
+        return img
+    h, w = img.shape[:2]
+    ys = np.minimum((np.arange(h) * height) // h, height - 1)
+    xs = np.minimum((np.arange(w) * width) // w, width - 1)
+    out = np.full((height, width), np.inf, np.float32)
+    valid = np.isfinite(img) & (img > 0.05)
+    idx = (ys[:, None] * width + xs[None, :]).reshape(-1)
+    vals = np.where(valid, img, np.inf).reshape(-1)
+    np.minimum.at(out.reshape(-1), idx, vals)
+    return out
+
+
 def depth_prefix_ok(
     cands: np.ndarray, depth: np.ndarray, state: np.ndarray, hfov_deg: float, vfov_deg: float,
     body_radius_m: float, dt: float, vel_response: float = 0.5, n_steps: int = 2,
@@ -955,6 +1029,277 @@ def depth_prefix_ok(
     return ok
 
 
+# Speeds at or under this stay on the existing depth brake. Faster commands
+# need the stopping line: the body tube along the current velocity, long
+# enough for a 2 g stop. The simulator camera is recorded beside it and does
+# not grant or refuse the command.
+RELEASED_MPS = 25.0
+
+
+def stop_distance_m(speed_mps: float) -> float:
+    """Metres to stop from ``speed_mps`` at 2 g: v² / (4 g)."""
+    from experiments.aerial.rl.env.carla_env import G_MPS2
+
+    v = float(speed_mps)
+    return (v * v) / (4.0 * G_MPS2)
+
+
+def goal_stop_clearance_m(distance_m: float, speed_mps: float, dt: float) -> float:
+    """Metres left for a 2 g stop after this step's travel at the current speed."""
+    return max(0.0, float(distance_m) - max(0.0, float(speed_mps)) * float(dt))
+
+
+def next_turn_distance_m(poly: np.ndarray, xy: np.ndarray, min_turn_rad: float = math.radians(20.0)) -> float:
+    """Arc length from ``xy`` to the next polyline vertex that turns at least ``min_turn_rad``.
+
+    A route with no such vertex is unlimited. This reads the mission polyline, not a map.
+    """
+    poly = np.asarray(poly, np.float64)[:, :2]
+    if len(poly) < 3:
+        return float("inf")
+    seg = np.diff(poly, axis=0)
+    heading = np.arctan2(seg[:, 1], seg[:, 0])
+    turn = np.abs((np.diff(heading) + math.pi) % (2.0 * math.pi) - math.pi)
+    s_vert = np.cumsum(np.linalg.norm(seg, axis=1))[:-1]
+    from experiments.aerial.rl.map_speed import path_progress
+
+    s_here = float(path_progress(np.asarray(xy, np.float64).reshape(1, -1), poly, lateral_weight=0.0)[0])
+    ahead = (turn >= float(min_turn_rad)) & (s_vert + 1e-6 >= s_here)
+    if not np.any(ahead):
+        return float("inf")
+    return max(0.0, float(s_vert[np.flatnonzero(ahead)[0]] - s_here))
+
+
+def corner_speed_limit_mps(
+    distance_m: float, speed_mps: float, dt: float, max_accel_mps2: float, floor_mps: float = RELEASED_MPS,
+) -> float:
+    """Fastest command that can still brake at ``max_accel_mps2`` to ``floor_mps`` by a turn.
+
+    The turn distance is shortened by one step at the current speed. No turn means no cap.
+    """
+    if not math.isfinite(float(distance_m)):
+        return float("inf")
+    room = max(0.0, float(distance_m) - max(0.0, float(speed_mps)) * float(dt))
+    return math.sqrt(float(floor_mps) ** 2 + 2.0 * float(max_accel_mps2) * room)
+
+
+def speed_cap_mps(clear_m: float) -> float:
+    """Fastest speed whose 2 g stop fits in ``clear_m``. Unseen is unlimited."""
+    if not math.isfinite(float(clear_m)):
+        return float("inf")
+    from experiments.aerial.rl.env.carla_env import G_MPS2
+
+    return math.sqrt(max(0.0, float(clear_m)) * 4.0 * G_MPS2)
+
+
+def stopping_line_clearance_m(
+    depth: np.ndarray, state: np.ndarray, hfov_deg: float, vfov_deg: float, body_radius_m: float,
+) -> float:
+    """Metres along the current velocity until the body tube meets a surface.
+
+    The tube radius is the body plus the same 1 m margin the depth block uses.
+    Below 1 m/s the line is the nose, because the velocity heading is not a
+    direction yet. A surface off that ray, including the upper edge of the
+    old forward window, does not shorten it. A pooled cell that covers the
+    axis counts at its own range, so a far plane narrower than the tube is a
+    finite distance and can permit a faster command.
+    """
+    from experiments.aerial.rl.env.carla_env import TUBE_MARGIN_M, TUBE_POOL, camera_points, tube_clearance_m
+
+    st = np.asarray(state, np.float64)
+    vx, vy, vz = float(st[3]), float(st[4]), float(st[5])
+    yaw = float(st[6])
+    c, s = math.cos(yaw), math.sin(yaw)
+    fwd, right = c * vx + s * vy, -s * vx + c * vy
+    if math.sqrt(fwd * fwd + right * right + vz * vz) < 1.0:
+        direction = (1.0, 0.0, 0.0)
+    else:
+        direction = (fwd, right, vz)
+    image = np.asarray(depth)
+    points = camera_points(image, float(hfov_deg), float(vfov_deg))
+    h, w = image.shape[:2]
+    fu = (w / 2.0) / math.tan(math.radians(float(hfov_deg)) / 2.0)
+    fv = (h / 2.0) / math.tan(math.radians(float(vfov_deg)) / 2.0)
+    # Half-diagonal of the pooled cell. The axis sits on the corner between
+    # cells, so a half-width circle misses the far plane.
+    tan_half = math.hypot(TUBE_POOL / 2.0 / fu, TUBE_POOL / 2.0 / fv)
+    return tube_clearance_m(points, direction, float(body_radius_m) + TUBE_MARGIN_M, tan_half)
+
+
+def level_band_m(depth: np.ndarray, hfov_deg: float, vfov_deg: float) -> float:
+    """Nearest depth inside ±4° of the nose, level with the camera.
+
+    The velocity tube misses a tower a few degrees off the current heading.
+    The ±8° window also sees roofs beside an open corridor and would forbid
+    100 m/s there. Four degrees catches the tower at the braking point and
+    leaves that corridor open.
+    """
+    from experiments.aerial.rl.env.carla_env import image_clearance_m
+
+    return image_clearance_m(depth, 0.0, 0.0, float(hfov_deg), float(vfov_deg), 4.0, 4.0)
+
+
+def trusted_stop_line_m(
+    clear_m: float, prev_m: Optional[float], flown_m: float, turn_deg: float,
+    near_m: float = 160.0, long_run: int = 0, close_run: int = 0,
+) -> tuple:
+    """Hold the previous line when a small turn makes this reading jump farther.
+
+    Inside ``near_m`` the hold chains and shortens by the distance flown, so a
+    depth line that drifts longer does not raise the cap while the vehicle is
+    closing. Beyond that, one step still refuses the longer reading and the
+    next step may accept it. A reading that drops by more than the distance
+    flown plus 25 m stays on the previous line, shortened by the flight, until
+    that short reading itself falls for three steps. A turn past 8° accepts a
+    reading that did not drop. Returns the line to use, whether this step held,
+    and the line the next step compares against.
+    """
+    clear = float(clear_m)
+    if prev_m is None or not math.isfinite(float(prev_m)):
+        return clear, False, clear
+    prev = float(prev_m)
+    flown = max(0.0, float(flown_m))
+    sudden = math.isfinite(clear) and clear < prev - flown - 25.0
+    if abs(float(turn_deg)) > 8.0 and not sudden:
+        return clear, False, clear
+    if sudden and int(close_run) < 3:
+        held = max(0.0, prev - flown)
+        return held, True, held
+    farther = (not math.isfinite(clear)) or clear > prev + flown + 1.0
+    if not farther:
+        return clear, False, clear
+    if prev < float(near_m):
+        # A reading that stays beyond near_m for several steps is an opening.
+        # One or two long frames are the depth line drifting far.
+        if math.isfinite(clear) and clear >= float(near_m) and int(long_run) >= 5:
+            return clear, False, clear
+        held = max(0.0, prev - flown)
+        return held, True, held
+    return prev, True, clear
+
+
+def speed_after_command_mps(
+    speed_mps: float, command_mps: np.ndarray, dt: float,
+    vel_response: float = 0.5, max_accel_mps2: float = 0.0,
+) -> np.ndarray:
+    """Speed after one step: halfway to the command, then the 2 g clamp.
+
+    Matches ``response_velocity`` for a command along the current velocity.
+    A command within about 8 m/s of the current speed does not reach 2 g.
+    """
+    from experiments.aerial.rl.env.carla_env import G_MPS2
+
+    v = np.maximum(0.0, float(speed_mps))
+    cmd = np.maximum(0.0, np.asarray(command_mps, np.float64))
+    raw = v + float(vel_response) * (cmd - v)
+    cap = float(max_accel_mps2) * float(dt) if float(max_accel_mps2) > 0.0 else 2.0 * G_MPS2 * float(dt)
+    return np.minimum(v + cap, np.maximum(v - cap, raw))
+
+
+def horizontal_speed_after_mps(
+    state: np.ndarray, cands: np.ndarray, dt: float,
+    vel_response: float = 0.5, max_accel_mps2: float = 0.0,
+) -> np.ndarray:
+    """Horizontal speed after one body command, including the 3-D acceleration clamp.
+
+    Yaw is applied by the simulator on its own. A forward command along a heading
+    that has already turned is no longer opposite the velocity, so part of the
+    2 g step rotates the velocity instead of slowing it.
+    """
+    from experiments.aerial.rl.env.carla_env import G_MPS2
+
+    vx, vy, vz = (float(state[3]), float(state[4]), float(state[5]))
+    yaw = float(state[6])
+    step = np.asarray(cands, np.float64)[:, 0]
+    c, s = math.cos(yaw), math.sin(yaw)
+    cvx = (c * step[:, 0] - s * step[:, 1]) / float(dt)
+    cvy = (s * step[:, 0] + c * step[:, 1]) / float(dt)
+    cvz = step[:, 2] / float(dt)
+    rx = vx + float(vel_response) * (cvx - vx)
+    ry = vy + float(vel_response) * (cvy - vy)
+    rz = vz + float(vel_response) * (cvz - vz)
+    dvx, dvy, dvz = rx - vx, ry - vy, rz - vz
+    n = np.sqrt(dvx * dvx + dvy * dvy + dvz * dvz)
+    cap = float(max_accel_mps2) * float(dt) if float(max_accel_mps2) > 0.0 else 2.0 * G_MPS2 * float(dt)
+    scale = np.where(n > cap, cap / np.maximum(n, 1e-12), 1.0)
+    return np.hypot(vx + dvx * scale, vy + dvy * scale)
+
+
+def stopping_line_allowed(
+    cands: np.ndarray, clear_m: float, dt: float, released_mps: float = RELEASED_MPS,
+    speed_mps: Optional[float] = None, floor_mps: float = 0.0,
+    vel_response: float = 0.5, max_accel_mps2: float = 0.0,
+    state: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Keep commands at or under the released speed. Faster ones need the line.
+
+    Without ``speed_mps`` a command of speed v needs v²/(4g) metres. With it,
+    the command is judged by the speed after this step. The distance left
+    after the step has to cover that speed down to ``floor_mps``. Passing
+    ``state`` uses the body command against the real velocity, so a heading
+    that has turned away cannot keep a command that no longer brakes at 2 g.
+    If nothing fits, the commands that leave the lowest speed stay. An unseen
+    line does not add a limit.
+    """
+    from experiments.aerial.rl.env.carla_env import G_MPS2
+
+    step = np.hypot(np.asarray(cands, np.float64)[:, 0, 0], np.asarray(cands, np.float64)[:, 0, 1])
+    cmd = step / float(dt)
+    if not math.isfinite(float(clear_m)):
+        return np.ones(len(cmd), dtype=bool)
+    if speed_mps is None and state is None:
+        need = (cmd * cmd) / (4.0 * G_MPS2)
+        return (cmd <= float(released_mps) + 1e-6) | (need <= float(clear_m) + 1e-6)
+    if state is not None:
+        v_next = horizontal_speed_after_mps(state, cands, dt, vel_response, max_accel_mps2)
+        speed = float(np.hypot(float(state[3]), float(state[4])))
+    else:
+        v_next = speed_after_command_mps(speed_mps, cmd, dt, vel_response, max_accel_mps2)
+        speed = max(0.0, float(speed_mps))
+    flown = 0.5 * (speed + v_next) * float(dt)
+    remain = float(clear_m) - flown
+    floor = float(floor_mps)
+    need = np.maximum(0.0, v_next * v_next - floor * floor) / (4.0 * G_MPS2)
+    fits = need <= remain + 1e-6
+    if state is None:
+        return (cmd <= float(released_mps) + 1e-6) | fits
+    # A result already at or under the released speed stays available, so the
+    # corner can be flown at that floor. Faster results have to fit. While any
+    # of those faster results fit, large yaw stays too: dropping it on an open
+    # leg makes the model leave the cruise. When the only remaining results are
+    # the floor, or nothing fits and only the hardest brake remains, a pure yaw
+    # has that same speed and would be chosen over going forward.
+    under = v_next <= float(released_mps) + 0.5
+    keep = under | fits
+    saturated = not np.any(keep)
+    if saturated:
+        keep = v_next <= float(np.min(v_next)) + 0.3
+    only_floor = not np.any(keep & (v_next > float(released_mps) + 0.5))
+    # A pure yaw shares the floor speed and would replace the brake. Below
+    # 15 m/s the remaining stop is a few metres, and the approach still has
+    # to turn onto the goal.
+    if saturated or (only_floor and speed > 15.0):
+        yaw = np.abs(np.asarray(cands, np.float64)[:, 0, 3])
+        if np.any(keep & (yaw <= 0.07)):
+            keep = keep & (yaw <= 0.07)
+    return keep
+
+
+def aligned_brake_required(
+    v_next: np.ndarray, allowed: np.ndarray, released_mps: float = RELEASED_MPS,
+) -> bool:
+    """True when every surviving command is the same saturated brake above the floor.
+
+    Those commands share the 2 g clamp, so a body-forward one with yaw does not
+    slow the velocity any more than stopping does. The step should oppose the
+    velocity and leave the heading alone.
+    """
+    kept = np.asarray(v_next, np.float64)[np.asarray(allowed, bool)]
+    if kept.size == 0:
+        return False
+    return bool(float(kept.min()) > float(released_mps) + 0.5 and float(kept.max() - kept.min()) <= 1.0)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--annotation", default="experiments/aerial/phase3_unified/annotations/outdoor_complex_od_holdout.json")
@@ -971,7 +1316,9 @@ def main() -> int:
                     help="length the step budget scales with: annotation polyline, or complexity_meta astar_1p5_m")
     ap.add_argument("--stuck-s", type=float, default=60.0)
     ap.add_argument("--polyline-ahead-m", type=float, default=0.0,
-                    help="if >0, steering uses the point this far ahead on the route; 0 keeps the endpoint")
+                    help="if >0, steering direction is the point this far ahead on the route. "
+                         "The consequence model is aimed at the remaining route length in that direction. "
+                         "0 aims at the endpoint")
     ap.add_argument("--min-z-m", type=float, default=6.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--policy", default="model", choices=("model", "goal_line"),
@@ -1061,10 +1408,48 @@ def main() -> int:
                          "This is a geometric rule, recorded separately from the model's survival pick")
     ap.add_argument("--speed-ladder", action="store_true",
                     help="with --fwd-step-m, also score straight 1-5 m steps and 3-5 m shallow arcs")
+    ap.add_argument("--model-fast", action="store_true",
+                    help="offer the 40-100 m/s candidates with no box map; the consequence model keeps "
+                         "its survival score and the depth brake runs until the speed is gone")
     ap.add_argument("--map-step-m", type=float, default=0.0,
                     help="if >0, add forward candidates above 25 m/s up to this many m/step; each must pass "
                          "the CARLA building-box stop check. Needs --max-accel-g")
     ap.add_argument("--map-clear-m", type=float, default=5.0)
+    ap.add_argument("--map-xy-noise-m", type=float, default=0.0,
+                    help="prior-map error: per-box centre jitter (sigma); the world is unchanged")
+    ap.add_argument("--map-shift-m", type=float, default=0.0, help="prior-map error: whole-map offset")
+    ap.add_argument("--map-top-under-m", type=float, default=0.0,
+                    help="prior-map error: each roof lowered by up to this much")
+    ap.add_argument("--map-drop-frac", type=float, default=0.0,
+                    help="prior-map error: fraction of buildings missing from the map")
+    ap.add_argument("--map-noise-seed", type=int, default=0)
+    ap.add_argument("--seen-map", action="store_true",
+                    help="with --map-path, add surfaces the depth pick sees and the prior map lacks, and "
+                         "replan from here when they block the path ahead")
+    ap.add_argument("--seen-range-m", type=float, default=40.0)
+    ap.add_argument("--replan-ahead-m", type=float, default=300.0)
+    ap.add_argument("--max-replans", type=int, default=200)
+    ap.add_argument("--replan-gap-steps", type=int, default=10,
+                    help="at least this many steps between --seen-map replans")
+    ap.add_argument("--map-labels", default="Buildings",
+                    help="comma-separated CityObjectLabel names in the prior map, e.g. Buildings,Vegetation,Poles,Static")
+    ap.add_argument("--map-min-top-m", type=float, default=float("-inf"),
+                    help="leave out map boxes whose top is below this height")
+    ap.add_argument("--map-veg-pitch-m", type=float, default=0.0,
+                    help="replace vegetation boxes wider than --map-veg-min-span-m with the cruise-slab "
+                         "columns a vertical ray hits; 0 keeps the full boxes")
+    ap.add_argument("--map-veg-z", type=float, default=201.0, help="cruise height for --map-veg-pitch-m")
+    ap.add_argument("--map-veg-min-span-m", type=float, default=8.0,
+                    help="vegetation boxes this wide or narrower stay whole")
+    ap.add_argument("--map-veg-cache", default="",
+                    help="load the sliced vegetation boxes from here, or save them after the raycast")
+    ap.add_argument("--cmd-delay-steps", type=int, default=0,
+                    help="env flies each command this many steps late; the planner is not told")
+    ap.add_argument("--wind-mps", type=float, default=0.0,
+                    help="env horizontal wind sigma per axis (Ornstein-Uhlenbeck)")
+    ap.add_argument("--wind-tau-s", type=float, default=3.0)
+    ap.add_argument("--wind-comp-tau-s", type=float, default=0.0,
+                    help="if >0, the autopilot cancels the wind it has estimated with this time constant")
     ap.add_argument("--corner-turn-deg", type=float, default=0.0,
                     help="with --map-path, cap fast speed to slow to 25 m/s at path vertices turning this much")
     ap.add_argument("--map-z-margin-m", type=float, default=0.0,
@@ -1323,21 +1708,69 @@ def main() -> int:
                     float(args.max_accel_g), env_cfg["max_accel_mps2"])
     if args.map_path and (float(args.map_step_m) <= 0.0 or float(args.polyline_ahead_m) <= 0.0):
         raise SystemExit("--map-path needs --map-step-m and --polyline-ahead-m")
+    if args.model_fast and (float(args.map_step_m) > 0.0 or args.map_path or float(args.depth_trust_m) > 0.0):
+        raise SystemExit("--model-fast keeps the consequence survival score and the whole brake; "
+                         "it does not take a box map or --depth-trust-m")
     if float(args.map_step_m) > 0.0:
         if float(args.max_accel_g) <= 0.0:
             raise SystemExit("--map-step-m needs --max-accel-g")
         env_cfg["max_fwd_mps"] = max(float(env_cfg.get("max_fwd_mps", 5.0)), float(args.map_step_m) * 5.0)
+    if args.model_fast:
+        if float(args.max_accel_g) <= 0.0:
+            raise SystemExit("--model-fast needs --max-accel-g")
+        env_cfg["max_fwd_mps"] = max(float(env_cfg.get("max_fwd_mps", 5.0)), 100.0)
+        logger.info("model fast: no box map, the consequence model picks the command; "
+                    "this frame's depth line caps speed and does not change yaw")
+    env_cfg["cmd_delay_steps"] = int(args.cmd_delay_steps)
+    env_cfg["wind_mps"] = float(args.wind_mps)
+    env_cfg["wind_tau_s"] = float(args.wind_tau_s)
+    env_cfg["wind_comp_tau_s"] = float(args.wind_comp_tau_s)
     env = _build_env(env_cfg)
     if abs(float(getattr(getattr(env, "config", None), "max_accel_mps2", 0.0))
            - float(env_cfg.get("max_accel_mps2", 0.0))) > 1e-6:
         raise SystemExit("env did not take max_accel_mps2")
+    ecfg = getattr(env, "config", None)
+    if (int(getattr(ecfg, "cmd_delay_steps", 0)) != int(args.cmd_delay_steps)
+            or abs(float(getattr(ecfg, "wind_mps", 0.0)) - float(args.wind_mps)) > 1e-9):
+        raise SystemExit("env did not take cmd_delay_steps / wind_mps")
     step_hz = 5.0
     box_map = None
     if float(args.map_step_m) > 0.0:
         from experiments.aerial.rl.map_speed import BoxMap, load_carla_boxes
 
         env._connect()
-        box_map = BoxMap(load_carla_boxes(env._world), z_margin_m=float(args.map_z_margin_m))
+        from experiments.aerial.rl.map_speed import perturb_boxes
+
+        labels = [x.strip() for x in str(args.map_labels).split(",") if x.strip()]
+        if float(args.map_veg_pitch_m) > 0.0 and "Vegetation" in labels:
+            from experiments.aerial.rl.map_speed import carla_slab_occupied, slice_vegetation_boxes
+
+            rest = [x for x in labels if x != "Vegetation"]
+            other = (load_carla_boxes(env._world, rest, float(args.map_min_top_m)) if rest
+                     else np.zeros((0, 7)))
+            veg = load_carla_boxes(env._world, ["Vegetation"], float(args.map_min_top_m))
+            cache = Path(str(args.map_veg_cache)) if str(args.map_veg_cache) else None
+            if cache is not None and cache.is_file():
+                sliced = np.load(cache)["boxes"]
+                logger.info("vegetation slice: loaded %d boxes from %s", len(sliced), cache)
+            else:
+                sliced, veg_stats = slice_vegetation_boxes(
+                    veg, float(args.map_veg_z), float(args.map_z_margin_m), float(args.map_veg_pitch_m),
+                    float(args.map_veg_min_span_m),
+                    carla_slab_occupied(env._world, float(args.map_veg_z), float(args.map_z_margin_m), logger.info))
+                logger.info("vegetation slice: %s", veg_stats)
+                if cache is not None:
+                    cache.parent.mkdir(parents=True, exist_ok=True)
+                    np.savez_compressed(cache, boxes=np.asarray(sliced, np.float64).reshape(-1, 7))
+            true_boxes = np.vstack([other, np.asarray(sliced, np.float64).reshape(-1, 7)])
+        else:
+            true_boxes = load_carla_boxes(env._world, labels, float(args.map_min_top_m))
+        prior = perturb_boxes(true_boxes, int(args.map_noise_seed), float(args.map_xy_noise_m),
+                              float(args.map_shift_m), float(args.map_top_under_m), float(args.map_drop_frac))
+        logger.info("prior map %d of %d boxes (xy sigma %.1f m, shift %.1f m, roofs -%.1f m, drop %.2f)",
+                    len(prior), len(true_boxes), float(args.map_xy_noise_m), float(args.map_shift_m),
+                    float(args.map_top_under_m), float(args.map_drop_frac))
+        box_map = BoxMap(prior, z_margin_m=float(args.map_z_margin_m))
         logger.info("map speed: %d building boxes, fast candidates to %.0f m/step, clear %.1f m, "
                     "25 m/s within %.0f m of a box", len(box_map.boxes), float(args.map_step_m),
                     float(args.map_clear_m), float(args.map_interior_m))
@@ -1486,6 +1919,13 @@ def main() -> int:
         d0 = float(np.linalg.norm(np.asarray(obs.position) - goal))
         best_d, best_step = d0, 0
         s_cursor, arc_s = 0.0, 0.0
+        arc_offset, n_replans = 0.0, 0
+        last_replan, pending_replan = -10 ** 9, False
+        seen = None
+        if args.seen_map and args.map_path and box_map is not None:
+            from experiments.aerial.rl.map_speed import SeenMap
+
+            seen = SeenMap(box_map, max_range_m=float(args.seen_range_m))
         if args.polyline_ahead_m > 0:
             best_d = ref_len
         escape_until, escape_end = -1, 0
@@ -1536,13 +1976,30 @@ def main() -> int:
             mem.append(depth_points(dhist[-1], np.asarray(obs.state, np.float64), args.mem_range))
         remember_seen()
         scene_kf, scene_surv, scene_yaw = None, 1.0, float(np.asarray(obs.state, np.float64)[6])
+        prev_stop_line: Optional[float] = None
+        prev_stop_xy: Optional[np.ndarray] = None
+        prev_stop_vel: Optional[np.ndarray] = None
+        prev_stop_yaw: Optional[float] = None
+        long_run = 0
+        close_run = 0
+        prev_raw_line: Optional[float] = None
         for step in range(max_steps):
             if not plan or step % int(args.replan_every) == 0:
                 state = np.asarray(obs.state, dtype=np.float64)
+                line_blocked = 0
+                force_aligned_brake = False
+                stop_line_m: Optional[float] = None
+                stop_line_gt_m: Optional[float] = None
+                band_m: Optional[float] = None
+                stop_cap_mps: Optional[float] = None
+                stop_line_jump = False
                 aim = goal
                 if args.polyline_ahead_m > 0:
-                    aim, s_cursor, arc_s = polyline_lookahead(
+                    steer, s_cursor, arc_s = polyline_lookahead(
                         pos, state[:2], s_cursor, float(args.polyline_ahead_m))
+                    arc_s += arc_offset
+                    remain = max(0.0, float(ref_len) - float(arc_offset) - float(s_cursor))
+                    aim = aim_at_range(state[:2], steer, remain, float(goal[2]))
                 subgoal_source, kf_id = "goal", None
                 placed_source = "goal"
                 placed_aim = aim
@@ -1574,10 +2031,13 @@ def main() -> int:
                     for lname, lseq in speed_ladder(H, float(act_lim[0])):
                         cands.append(lseq)
                         names.append(lname)
-                if box_map is not None:
+                if box_map is not None or args.model_fast:
                     from experiments.aerial.rl.map_speed import fast_candidates
 
-                    for hname, hseq in fast_candidates(H, float(args.map_step_m), 1.0 / step_hz,
+                    # Without a box map, fast stays all false, so the survival score is the
+                    # model's and is not replaced with 1.
+                    step_cap = float(args.map_step_m) if float(args.map_step_m) > 0.0 else 20.0
+                    for hname, hseq in fast_candidates(H, step_cap, 1.0 / step_hz,
                                                        float(env.config.max_accel_mps2)):
                         cands.append(hseq)
                         names.append(hname)
@@ -1628,6 +2088,13 @@ def main() -> int:
                 if follow_side or follow_due:
                     cands = np.concatenate([cands, fan])
                     names += ["follow_fan"] * len(fan)
+                # The nose only yaws as fast as the velocity can rotate. The model
+                # still picks the command; a goal turn keeps its angle across the horizon.
+                yaw_max = velocity_yaw_limit_rad(
+                    math.hypot(float(state[3]), float(state[4])),
+                    float(env.config.max_accel_mps2), 1.0 / step_hz)
+                if math.isfinite(yaw_max):
+                    cands = np.stack([spread_yaw_to_velocity(seq, yaw_max) for seq in cands])
                 allowed = altitude_allowed(cands, state, goal)
                 if args.alt_fix:
                     allowed &= altitude_allowed(cands[:, :int(args.replan_every)], state, goal)
@@ -1670,6 +2137,61 @@ def main() -> int:
                         trust_m=float(args.depth_trust_m))
                     depth_blocked = int((allowed & ~geom).sum())
                     allowed = allowed & geom
+                    # The stop line keeps the nearest DA3 pixel. The capture shrink
+                    # used for the depth check can skip that pixel and read long.
+                    line_img = depth_img
+                    if args.input_depth == "da3" and depth is not None:
+                        line_img = capture_depth_min(depth, cfg.capture_width, cfg.capture_height)
+                    tube_m = stopping_line_clearance_m(
+                        line_img, state, hfov, vfov, float(cfg.body_radius_m))
+                    band_m = level_band_m(line_img, hfov, vfov)
+                    stop_line_m = min(tube_m, band_m)
+                    raw_gt = getattr(env, "_depth", None)
+                    if args.input_depth == "da3" and raw_gt is not None:
+                        gt_tube = stopping_line_clearance_m(
+                            raw_gt, state, hfov, vfov, float(cfg.body_radius_m))
+                        stop_line_gt_m = min(gt_tube, level_band_m(raw_gt, hfov, vfov))
+                    vel = np.array([float(state[3]), float(state[4]), float(state[5])], np.float64)
+                    yaw_now = float(state[6])
+                    # The consequence model sees this depth and picks the command.
+                    # The band minimum is logged beside it. It does not delete candidates.
+                    speed_now = math.hypot(float(state[3]), float(state[4]))
+                    budget = goal_stop_clearance_m(
+                        stop_line_m if math.isfinite(stop_line_m) else float("inf"),
+                        speed_now, 1.0 / step_hz)
+                    line_blocked = 0
+                    stop_line_jump = False
+                    cap_mps = speed_cap_mps(budget)
+                    stop_cap_mps = None if not math.isfinite(cap_mps) else float(cap_mps)
+                    prev_stop_xy = state[:2].copy()
+                    prev_stop_vel = vel
+                    prev_stop_yaw = yaw_now
+                if seen is not None and args.depth_pick and hasattr(env, "config"):
+                    from experiments.aerial.rl.env.carla_env import camera_points
+                    from experiments.aerial.rl.map_speed import BoxMap as CellMap, path_blocked, plan_path as replan_path
+
+                    new_cells = seen.add(camera_points(depth_img, hfov, vfov), state)
+                    if new_cells:
+                        pending_replan = True
+                    if (pending_replan and n_replans < int(args.max_replans)
+                            and step - last_replan >= int(args.replan_gap_steps)):
+                        pending_replan = False
+                        if path_blocked(pos, CellMap(seen.cell_boxes(seen.cells, float(state[2]))), s_cursor,
+                                        float(args.replan_ahead_m), 6.0):
+                            here = np.array([float(state[0]), float(state[1]), float(state[2])])
+                            new_pos = replan_path(seen.map, here, goal, straight_fallback=False)
+                            last_replan = step
+                            n_replans += 1
+                            if new_pos is None:
+                                logger.info("%s replan %d at step %d: no path, keeping the old one", r["route_id"], n_replans, step)
+                            else:
+                                pos = new_pos
+                                arc_offset, s_cursor = float(arc_s), 0.0
+                                new_len = float(np.sum(np.linalg.norm(np.diff(pos[:, :2], axis=0), axis=1)))
+                                ref_len = arc_offset + new_len
+                                best_d, best_step = new_len, step
+                                logger.info("%s replan %d at step %d: %d seen cells, new path %d vertices %.0f m",
+                                            r["route_id"], n_replans, step, len(seen.cells), len(pos), new_len)
                 fast = np.zeros(len(cands), dtype=bool)
                 map_blocked = 0
                 if box_map is not None:
@@ -1679,17 +2201,42 @@ def main() -> int:
                     if args.map_path and float(args.corner_turn_deg) > 0.0:
                         corner_cap = corner_speed_cap(pos, state[:2], float(env.config.max_accel_mps2),
                                                       float(np.radians(float(args.corner_turn_deg))))
-                    mok, fast = fast_ok(cands, state, box_map, 1.0 / step_hz, float(env.config.vel_response),
+                    mok, fast = fast_ok(cands, state, seen.map if seen is not None else box_map, 1.0 / step_hz, float(env.config.vel_response),
                                         float(env.config.max_accel_mps2), d_here, float(args.approach_m),
                                         clear_m=float(args.map_clear_m), interior_m=float(args.map_interior_m),
                                         corner_cap_mps=corner_cap)
                     map_blocked = int((allowed & ~mok).sum())
                     allowed = allowed & mok
+                speed_now = math.hypot(float(state[3]), float(state[4]))
+                goal_clear = goal_stop_clearance_m(d_here, speed_now, 1.0 / step_hz)
+                goal_ok = stopping_line_allowed(
+                    cands, d_here, 1.0 / step_hz, speed_mps=speed_now, state=state,
+                    vel_response=float(env.config.vel_response),
+                    max_accel_mps2=float(env.config.max_accel_mps2))
+                goal_blocked = int((allowed & ~goal_ok).sum())
+                allowed = allowed & goal_ok
+                goal_cap_mps = speed_cap_mps(goal_clear)
+                turn_m = next_turn_distance_m(pos, state[:2])
+                corner_cap_mps = corner_speed_limit_mps(
+                    turn_m, speed_now, 1.0 / step_hz, float(env.config.max_accel_mps2))
+                corner_ok = stopping_line_allowed(
+                    cands, turn_m, 1.0 / step_hz, speed_mps=speed_now, floor_mps=RELEASED_MPS,
+                    state=state, vel_response=float(env.config.vel_response),
+                    max_accel_mps2=float(env.config.max_accel_mps2))
+                corner_blocked = int((allowed & ~corner_ok).sum())
+                allowed = allowed & corner_ok
                 if float(args.approach_m) > 0.0 and d_here <= float(args.approach_m):
                     dx_cap = approach_dx_cap(
                         d_here, float(args.approach_m), float(args.approach_gain),
                         1.0 / step_hz, float(act_lim[0]) if act_lim is not None else float(LIMITS[0]))
                     allowed = allowed & (np.hypot(cands[:, 0, 0], cands[:, 0, 1]) <= dx_cap + 1e-6)
+                if hasattr(env, "config"):
+                    force_aligned_brake = aligned_brake_required(
+                        horizontal_speed_after_mps(
+                            state, cands, 1.0 / step_hz,
+                            float(env.config.vel_response),
+                            float(env.config.max_accel_mps2)),
+                        allowed)
                 if subgoal_source == "dropped":
                     s = np.zeros(len(cands), np.float64)
                     p = np.zeros(len(cands), np.float64)
@@ -1910,6 +2457,12 @@ def main() -> int:
                         braking, reorienting = True, True
                     else:
                         reorienting, aim_yaw = True, float(yaw_cmd)
+                if force_aligned_brake:
+                    braking = True
+                    spinning = False
+                    reorienting = False
+                    skirting = False
+                    holding = False
                 plan = [np.asarray(a, np.float64) for a in cands[c]]
                 hold_z = 0.5 * (z_lo + z_hi) if args.brake_hold_alt else None
                 if braking:
@@ -1994,6 +2547,17 @@ def main() -> int:
                               "speed": round(math.hypot(float(state[3]), float(state[4])), 2),
                               "mem_blocked": mem_blocked, "seen_blocked": seen_blocked,
                               "depth_blocked": int(depth_blocked),
+                              "line_blocked": int(line_blocked),
+                              "stop_line_m": None if stop_line_m is None or not math.isfinite(stop_line_m) else round(float(stop_line_m), 2),
+                              "stop_line_gt_m": None if stop_line_gt_m is None or not math.isfinite(stop_line_gt_m) else round(float(stop_line_gt_m), 2),
+                              "stop_cap_mps": None if stop_cap_mps is None else round(float(stop_cap_mps), 1),
+                              "band_m": None if band_m is None or not math.isfinite(band_m) else round(float(band_m), 1),
+                              "goal_blocked": int(goal_blocked),
+                              "goal_cap_mps": None if not math.isfinite(goal_cap_mps) else round(float(goal_cap_mps), 1),
+                              "turn_m": None if not math.isfinite(turn_m) else round(float(turn_m), 1),
+                              "corner_blocked": int(corner_blocked),
+                              "corner_cap_mps": None if not math.isfinite(corner_cap_mps) else round(float(corner_cap_mps), 1),
+                              "stop_line_jump": bool(stop_line_jump),
                               "map_blocked": int(map_blocked),
                               "depth_override": bool(depth_override),
                               "cand_family": names, "cand_surv": np.round(s, 3).tolist(),
@@ -2014,6 +2578,12 @@ def main() -> int:
                 st_now = np.asarray(obs.state, np.float64)
                 if math.hypot(float(st_now[3]), float(st_now[4])) > cap_v:
                     fly = bleed_horizontal(fly, st_now, cap_v, 1.0 / step_hz)
+            # This frame's depth line caps speed. Yaw stays the model's.
+            if steps and steps[-1].get("stop_cap_mps") is not None:
+                cap_now = float(steps[-1]["stop_cap_mps"])
+                st_now = np.asarray(obs.state, np.float64)
+                if math.hypot(float(st_now[3]), float(st_now[4])) > cap_now + 0.5:
+                    fly = bleed_horizontal(fly, st_now, cap_now, 1.0 / step_hz)
             if (args.cruise_mps > 0.0 and bypass_mode == "" and float(fly[0]) > 0.2
                     and abs(float(fly[3])) < 0.03
                     and goal_d > float(args.cruise_near_m)
@@ -2044,6 +2614,15 @@ def main() -> int:
             p_now = np.asarray(obs.position, dtype=np.float64)
             traj.append(p_now.tolist())
             d_now = float(np.linalg.norm(p_now - goal))
+            if steps and step % 20 == 0:
+                last = steps[-1]
+                logger.info(
+                    "line step=%d spd=%.1f cap=%s line=%s gt_line=%s turn=%s corner_cap=%s fam=%s jump=%s line_blocked=%s corner_blocked=%s",
+                    step, math.hypot(float(obs.state[3]), float(obs.state[4])),
+                    last.get("stop_cap_mps"), last.get("stop_line_m"), last.get("stop_line_gt_m"),
+                    last.get("turn_m"), last.get("corner_cap_mps"),
+                    last.get("family"), int(bool(last.get("stop_line_jump"))),
+                    last.get("line_blocked"), last.get("corner_blocked"))
             if (args.cruise_mps > 0.0 or args.goal_bypass) and step % 500 == 0:
                 logger.info("step=%d d=%.0f z=%.1f spd=%.1f bypass=%s",
                             step, d_now, float(p_now[2]),
@@ -2069,6 +2648,7 @@ def main() -> int:
             if args.polyline_ahead_m > 0:
                 _, s_cursor, arc_s = polyline_lookahead(
                     pos, p_now[:2], s_cursor, float(args.polyline_ahead_m))
+                arc_s += arc_offset
                 remain = float(ref_len - arc_s)
                 if remain <= best_d - 1.0:
                     best_d, best_step = remain, step
@@ -2098,6 +2678,8 @@ def main() -> int:
         ep = {
             "route_id": r["route_id"],
             "route_len_m": round(ref_len, 1),
+            "map_replans": int(n_replans),
+            "seen_cells": len(seen.cells) if seen is not None else 0,
             "arc_m": round(float(arc_s), 1),
             "arc_progress_ratio": round(float(arc_s) / max(1e-3, ref_len), 3),
             "end_reason": end,

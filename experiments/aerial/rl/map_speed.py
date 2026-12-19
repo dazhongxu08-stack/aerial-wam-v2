@@ -19,13 +19,131 @@ from experiments.aerial.rl.env.carla_env import response_velocity
 INTERIOR_MPS = 25.0
 
 
-def load_carla_boxes(world) -> np.ndarray:
-    """Building boxes as rows (x, y, z, ext_x, ext_y, ext_z, yaw_rad)."""
+def load_carla_boxes(world, labels: Sequence[str] = ("Buildings",), min_top_m: float = -math.inf) -> np.ndarray:
+    """Level boxes of ``labels`` as rows (x, y, z, ext_x, ext_y, ext_z, yaw_rad).
+
+    Boxes topping out under ``min_top_m`` are left out. Trees and poles reach the
+    Town13 cruise height and are not buildings, so a surface-model map lists
+    them too. Terrain boxes span whole tiles and are never useful here.
+    """
     import carla
 
-    return np.array([[bb.location.x, bb.location.y, bb.location.z, bb.extent.x, bb.extent.y, bb.extent.z,
-                      math.radians(bb.rotation.yaw)]
-                     for bb in world.get_level_bbs(carla.CityObjectLabel.Buildings)], np.float64).reshape(-1, 7)
+    rows = []
+    for name in labels:
+        for bb in world.get_level_bbs(getattr(carla.CityObjectLabel, name)):
+            if bb.location.z + bb.extent.z >= float(min_top_m):
+                rows.append([bb.location.x, bb.location.y, bb.location.z, bb.extent.x, bb.extent.y, bb.extent.z,
+                             math.radians(bb.rotation.yaw)])
+    return np.array(rows, np.float64).reshape(-1, 7)
+
+
+def perturb_boxes(boxes: np.ndarray, seed: int, xy_sigma_m: float = 0.0, shift_m: float = 0.0,
+                  top_under_m: float = 0.0, drop_frac: float = 0.0) -> np.ndarray:
+    """A prior map with the errors a real one would have; the world is unchanged.
+
+    ``xy_sigma_m`` jitters each box centre, ``shift_m`` moves the whole map one way
+    (registration error), ``top_under_m`` lowers each roof by up to that much with the
+    bottom fixed, and ``drop_frac`` leaves buildings out of the map.
+    """
+    rng = np.random.default_rng(int(seed))
+    b = np.array(boxes, np.float64).reshape(-1, 7)
+    if xy_sigma_m > 0.0:
+        b[:, :2] += rng.normal(0.0, float(xy_sigma_m), size=(len(b), 2))
+    if shift_m > 0.0:
+        ang = float(rng.uniform(0.0, 2.0 * math.pi))
+        b[:, :2] += float(shift_m) * np.array([math.cos(ang), math.sin(ang)])
+    if top_under_m > 0.0:
+        cut = np.minimum(rng.uniform(0.0, float(top_under_m), size=len(b)), 2.0 * b[:, 5])
+        b[:, 5] -= cut / 2.0
+        b[:, 2] -= cut / 2.0
+    if drop_frac > 0.0:
+        b = b[rng.uniform(size=len(b)) >= float(drop_frac)]
+    return b
+
+
+def _column_centers(extent: float, pitch: float) -> np.ndarray:
+    """Centres of ``pitch``-wide cells covering [-extent, extent], one cell when it already fits."""
+    extent, pitch = float(extent), float(pitch)
+    if extent <= pitch / 2.0:
+        return np.array([0.0])
+    xs = np.arange(-extent + pitch / 2.0, extent, pitch)
+    if not len(xs) or float(xs[-1]) + pitch / 2.0 < extent - 1e-6:
+        xs = np.append(xs, extent - pitch / 2.0)
+    return xs
+
+
+def slice_vegetation_boxes(boxes: np.ndarray, z_m: float, half_m: float, pitch_m: float, min_span_m: float,
+                           occupied) -> Tuple[np.ndarray, dict]:
+    """Replace wide vegetation boxes with the cruise-slab columns ``occupied`` confirms.
+
+    A box narrower than ``min_span_m`` stays whole, so a thin trunk is never
+    erased by the grid. A wider box keeps a ``pitch_m`` cell wherever a
+    vertical sample inside the slab hits, and loses cells that miss. Buildings
+    are not inputs. If every sample misses, the original boxes that reach the
+    slab are returned unchanged: a raycast that cannot see vegetation must not
+    open those corridors.
+    """
+    boxes = np.asarray(boxes, np.float64).reshape(-1, 7)
+    z_m = float(z_m)
+    half_m = max(float(half_m), 0.5)
+    pitch_m = float(pitch_m)
+    reach = (boxes[:, 2] + boxes[:, 5] >= z_m - half_m) & (boxes[:, 2] - boxes[:, 5] <= z_m + half_m)
+    span = 2.0 * np.maximum(boxes[:, 3], boxes[:, 4])
+    thin = reach & (span <= float(min_span_m))
+    fat = reach & (span > float(min_span_m))
+    stats = {"in": int(len(boxes)), "below": int((~reach).sum()), "thin": int(thin.sum()),
+             "fat": int(fat.sum()), "columns": 0, "fallback": False}
+    if pitch_m <= 0.0 or not fat.any():
+        return boxes[reach], stats
+    xy = []
+    for b in boxes[fat]:
+        lx, ly = np.meshgrid(_column_centers(b[3], pitch_m), _column_centers(b[4], pitch_m), indexing="ij")
+        c, s = math.cos(float(b[6])), math.sin(float(b[6]))
+        xy.append(np.column_stack([b[0] + c * lx.ravel() - s * ly.ravel(),
+                                   b[1] + s * lx.ravel() + c * ly.ravel()]))
+    xy = np.vstack(xy)
+    hit = np.asarray(occupied(xy), dtype=bool).reshape(-1)
+    if hit.shape != (len(xy),):
+        raise ValueError(f"occupied returned {hit.shape} for {len(xy)} samples")
+    if not hit.any():
+        stats["fallback"] = True
+        return boxes[reach], stats
+    cells = np.zeros((int(hit.sum()), 7), np.float64)
+    cells[:, :2] = xy[hit]
+    cells[:, 2] = z_m
+    cells[:, 3] = cells[:, 4] = pitch_m / 2.0
+    cells[:, 5] = half_m
+    stats["columns"] = int(len(cells))
+    parts = [boxes[thin], cells]
+    return np.vstack([p for p in parts if len(p)]), stats
+
+
+def carla_slab_occupied(world, z_m: float, half_m: float, log=None):
+    """True where a vertical CARLA ray through the cruise slab hits something.
+
+    A failed ray counts as a hit, so a broken query keeps the column.
+    """
+    import carla
+
+    z_m, half_m = float(z_m), max(float(half_m), 0.5)
+
+    def occupied(xy: np.ndarray) -> np.ndarray:
+        xy = np.asarray(xy, np.float64).reshape(-1, 2)
+        out = np.zeros(len(xy), dtype=bool)
+        for i, (x, y) in enumerate(xy):
+            if log is not None and i and i % 20000 == 0:
+                log("vegetation slice ray %d/%d hits %d", i, len(xy), int(out[:i].sum()))
+            try:
+                hits = world.cast_ray(
+                    carla.Location(x=float(x), y=float(y), z=z_m + half_m),
+                    carla.Location(x=float(x), y=float(y), z=z_m - half_m))
+            except Exception:
+                out[i] = True
+                continue
+            out[i] = bool(hits)
+        return out
+
+    return occupied
 
 
 class BoxMap:
@@ -58,6 +176,79 @@ class BoxMap:
         q = np.hypot(np.maximum(np.abs(lx) - b[:, 3], 0.0), np.maximum(np.abs(ly) - b[:, 4], 0.0))
         q[np.abs(pts[:, None, 2] - b[None, :, 2]) > b[None, :, 5] + self.z_margin_m] = 1e9
         return q.min(axis=1)
+
+
+class SeenMap:
+    """Prior map plus cells where depth saw a surface the prior does not explain."""
+
+    def __init__(self, prior: BoxMap, cell_m: float = 4.0, max_range_m: float = 40.0, explain_m: float = 3.0,
+                 band_m: float = 10.0, min_hits: int = 3, max_points: int = 1500, min_frames: int = 2):
+        self.prior = prior
+        self.max_points = int(max_points)
+        self.min_frames = int(min_frames)
+        self._frames: dict = {}
+        self.cell_m = float(cell_m)
+        self.max_range_m = float(max_range_m)
+        self.explain_m = float(explain_m)
+        self.band_m = float(band_m)
+        self.min_hits = int(min_hits)
+        self.cells: set = set()
+        self.map = prior
+
+    def add(self, points: np.ndarray, state: np.ndarray) -> List[tuple]:
+        """Add cells from camera ``points`` (forward, right, up) seen at ``state``; returns the new cells.
+
+        A cell needs ``min_hits`` points in each of ``min_frames`` calls, so a
+        one-frame depth error does not wall off a street.
+        """
+        pts = np.asarray(points, np.float64).reshape(-1, 3)
+        pts = pts[(pts[:, 0] <= self.max_range_m) & (np.abs(pts[:, 2]) <= self.band_m)]
+        if not len(pts):
+            return []
+        if len(pts) > self.max_points:
+            pts = pts[:: int(math.ceil(len(pts) / self.max_points))]
+        st = np.asarray(state, np.float64)
+        c, s = math.cos(float(st[6])), math.sin(float(st[6]))
+        world = np.column_stack([st[0] + c * pts[:, 0] - s * pts[:, 1], st[1] + s * pts[:, 0] + c * pts[:, 1],
+                                 st[2] + pts[:, 2]])
+        world = world[self.prior.clearance(world) > self.explain_m]
+        if not len(world):
+            return []
+        keys, counts = np.unique(np.floor(world[:, :2] / self.cell_m).astype(np.int64), axis=0, return_counts=True)
+        new = []
+        for k, n in zip(keys, counts):
+            key = (int(k[0]), int(k[1]))
+            if n < self.min_hits or key in self.cells:
+                continue
+            self._frames[key] = self._frames.get(key, 0) + 1
+            if self._frames[key] >= self.min_frames:
+                new.append(key)
+        if new:
+            self.cells.update(new)
+            self.map = BoxMap(np.vstack([self.prior.boxes, self.cell_boxes(self.cells, float(st[2]))]),
+                              z_margin_m=self.prior.z_margin_m)
+        return new
+
+    def cell_boxes(self, cells, z: float) -> np.ndarray:
+        h = self.cell_m / 2.0
+        return np.array([[(i + 0.5) * self.cell_m, (j + 0.5) * self.cell_m, z, h, h, self.band_m, 0.0]
+                         for i, j in cells], np.float64).reshape(-1, 7)
+
+
+def path_blocked(poly: np.ndarray, cell_map: BoxMap, s_from: float, ahead_m: float, block_m: float,
+                 step_m: float = 2.0) -> bool:
+    """True if ``poly`` between arc length ``s_from`` and ``s_from + ahead_m`` passes within ``block_m`` of a box."""
+    poly = np.asarray(poly, np.float64)
+    seg = np.diff(poly, axis=0)
+    seglen = np.linalg.norm(seg[:, :2], axis=1)
+    s0 = np.concatenate([[0.0], np.cumsum(seglen)])
+    s = np.arange(float(s_from), min(float(s0[-1]), float(s_from) + float(ahead_m)), float(step_m))
+    if not len(s) or not len(cell_map.boxes):
+        return False
+    i = np.clip(np.searchsorted(s0, s, side="right") - 1, 0, len(seg) - 1)
+    t = (s - s0[i]) / np.maximum(seglen[i], 1e-9)
+    pts = poly[i] + t[:, None] * seg[i]
+    return bool((cell_map.clearance(pts) < float(block_m)).any())
 
 
 def stop_path(seq: np.ndarray, state: np.ndarray, dt: float, vel_response: float, max_accel_mps2: float,
@@ -173,24 +364,39 @@ def clearance_grid(box_map: BoxMap, lo: np.ndarray, hi: np.ndarray, z: float, re
 
 
 def plan_path(box_map: BoxMap, start: np.ndarray, goal: np.ndarray, res_m: float = 4.0, pad_m: float = 250.0,
-              block_m: float = 6.0, prefer_m: float = 20.0, weight: float = 3.0) -> np.ndarray:
+              block_m: float = 6.0, prefer_m: float = 20.0, weight: float = 3.0,
+              end_free_m: float = 12.0, relax: Sequence[float] = (1.0, 2.0 / 3.0, 0.5),
+              straight_fallback: bool = True) -> Optional[np.ndarray]:
     """Polyline from ``start`` to ``goal`` at the start height through the box map.
 
     8-connected A* on a clearance grid. Cells under ``block_m`` are closed
-    except the start and goal cells; cells under ``prefer_m`` cost up to
-    ``1 + weight`` per metre. The path is then pulled straight wherever every
-    point of a chord keeps the clearance (at most ``prefer_m``) of the nearest
-    grid-path cell, less one cell and never under ``block_m``.
-    Falls back to the straight line when no path exists.
+    except within ``end_free_m`` of the start and goal, which trees can ring
+    closer than ``block_m``; cells under ``prefer_m`` cost up to
+    ``1 + weight`` per metre. Without a path, ``block_m`` is scaled down by
+    each ``relax`` factor in turn. The path is then pulled straight wherever
+    every point of a chord keeps the clearance (at most ``prefer_m``) of the
+    nearest grid-path cell, less one cell and never under the block distance.
+    Without any path, returns the straight line, or None if not ``straight_fallback``.
     """
-    import heapq
-
     start = np.asarray(start, np.float64)
     goal = np.asarray(goal, np.float64)
     z = float(start[2])
     lo = np.minimum(start[:2], goal[:2]) - pad_m
     hi = np.maximum(start[:2], goal[:2]) + pad_m
-    xs, ys, clr = clearance_grid(box_map, lo, hi, z, res_m)
+    grid = clearance_grid(box_map, lo, hi, z, res_m)
+    for k in relax:
+        poly = _plan_on_grid(box_map, grid, start, goal, res_m, block_m * float(k), prefer_m, weight, end_free_m)
+        if poly is not None:
+            return poly
+    return np.stack([start, goal]) if straight_fallback else None
+
+
+def _plan_on_grid(box_map: BoxMap, grid, start: np.ndarray, goal: np.ndarray, res_m: float, block_m: float,
+                  prefer_m: float, weight: float, end_free_m: float) -> Optional[np.ndarray]:
+    import heapq
+
+    z = float(start[2])
+    xs, ys, clr = grid
     nx, ny = clr.shape
 
     def cell(p):
@@ -200,7 +406,9 @@ def plan_path(box_map: BoxMap, start: np.ndarray, goal: np.ndarray, res_m: float
     s, g = cell(start), cell(goal)
     pen = 1.0 + float(weight) * np.clip((float(prefer_m) - clr) / float(prefer_m), 0.0, 1.0)
     closed = clr < float(block_m)
-    closed[s] = closed[g] = False
+    gi, gj = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
+    for e in (s, g):
+        closed[np.hypot(gi - e[0], gj - e[1]) * res_m <= float(end_free_m)] = False
     nbr = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
     best = {s: 0.0}
     parent = {}
@@ -221,7 +429,7 @@ def plan_path(box_map: BoxMap, start: np.ndarray, goal: np.ndarray, res_m: float
                 h = res_m * math.hypot(n[0] - g[0], n[1] - g[1])
                 heapq.heappush(heap, (gc + step + h, n))
     if g not in best:
-        return np.stack([start, goal])
+        return None
     cells = [g]
     while cells[-1] != s:
         cells.append(parent[cells[-1]])
@@ -235,7 +443,7 @@ def plan_path(box_map: BoxMap, start: np.ndarray, goal: np.ndarray, res_m: float
         seg = pts[a] + t * (pts[b] - pts[a])
         c = box_map.clearance(np.column_stack([seg, np.full(n, z)]))
         near = np.linalg.norm(seg[:, None, :] - pts[None, a:b + 1, :], axis=-1).argmin(axis=1)
-        need = np.maximum(keep[a + near] - res_m, float(block_m))
+        need = np.minimum(np.maximum(keep[a + near] - res_m, float(block_m)), keep[a + near])
         return bool((np.minimum(c, float(prefer_m)) >= need - 1e-6).all())
 
     out = [0]

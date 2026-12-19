@@ -1,4 +1,4 @@
-"""Undistort the dog's SJCAM into the 90° pinhole the depth model was trained on."""
+"""Undistort a fisheye frame into the 90° pinhole the depth model was trained on."""
 from __future__ import annotations
 
 import json

@@ -1,0 +1,6 @@
+module AMAFOS {
+  @final
+  struct Stream {
+    sequence<octet, 10485760> m_data;
+  };
+};

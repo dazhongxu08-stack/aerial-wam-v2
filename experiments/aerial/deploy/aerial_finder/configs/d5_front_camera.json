@@ -1,0 +1,35 @@
+{
+  "url": "rtsp://10.254.254.1:8554/camera",
+  "width": 1280,
+  "height": 866,
+  "K": [
+    [
+      287.47074615,
+      0.0,
+      633.61028565
+    ],
+    [
+      0.0,
+      287.47074615,
+      414.03095783
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "D": [
+    0.30123761,
+    -0.09712887,
+    -0.00256289,
+    0.00279081
+  ],
+  "hfov_deg": 90.0,
+  "out_size": 640,
+  "metric_scale": null,
+  "invalid_m": 30.0,
+  "cam_height_m": 0.4,
+  "note": "D5 front RTSP 1280x866. D kept from d5-site-003 rotation fit. f set from two crosses 1.00 m apart on a wall 3.00 m ahead; held out at 2.00 m (spacing 1.02 m). metric_scale cleared: one DA3 multiplier read 2.00 m as 2.83 m because the low glossy floor drives the wall reading. Model image is the rectified 90 degree pinhole.",
+  "tuned": true
+}

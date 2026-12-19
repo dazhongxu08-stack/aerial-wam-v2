@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>D5 Ground Console</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #3fb950;
+    --warn: #d29922;
+    --danger: #f85149;
+    --border: #30363d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    min-height: 100vh;
+  }
+  header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap;
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted);
+  }
+  .badge.ok { color: var(--accent); border-color: #238636; }
+  .badge.lock { color: var(--warn); border-color: #9e6a03; }
+  .badge.fly { color: var(--danger); border-color: #da3633; }
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.7fr);
+    gap: 16px; padding: 16px; max-width: 1280px; margin: 0 auto;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .video {
+    position: relative;
+    background: #000; border: 1px solid var(--border); border-radius: 6px;
+    overflow: hidden; aspect-ratio: 4/3;
+  }
+  .video img { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  .osd {
+    position: absolute; left: 10px; bottom: 8px; right: 10px;
+    color: var(--accent); font-size: 12px; line-height: 1.45;
+    text-shadow: 0 1px 2px #000; pointer-events: none;
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    padding: 14px 16px;
+  }
+  .panel h2 { margin: 0 0 10px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .stat { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; font-size: 13px; }
+  .stat div span { display: block; color: var(--muted); font-size: 11px; }
+  .rc { margin-top: 12px; font-size: 13px; }
+  .keys { margin-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.55; }
+  .keys kbd {
+    display: inline-block; min-width: 1.4em; text-align: center;
+    padding: 1px 5px; border: 1px solid var(--border); border-radius: 3px;
+    background: #0d1117; color: var(--text); font-size: 11px;
+  }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  button {
+    font: inherit; font-size: 12px; color: var(--text); background: #21262d;
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; cursor: pointer;
+  }
+  button:hover { background: #30363d; }
+  button.danger { border-color: #da3633; color: #ffa198; }
+  button.on { border-color: #238636; color: var(--accent); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .log {
+    margin-top: 12px; height: 120px; overflow: auto; font-size: 11px;
+    color: var(--muted); border-top: 1px solid var(--border); padding-top: 8px;
+    white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>D5 Ground Console</h1>
+  <span id="modeBadge" class="badge lock">—</span>
+  <span id="gearBadge" class="badge">档位…</span>
+  <span id="linkBadge" class="badge">link…</span>
+</header>
+<main>
+  <section class="video">
+    <img id="cam" alt="d5 camera"/>
+    <div class="osd" id="osd">LOC —</div>
+  </section>
+  <aside class="panel">
+    <h2>Telemetry</h2>
+    <div class="stat">
+      <div><span>battery</span><strong id="bat">—</strong></div>
+      <div><span>status</span><strong id="status">—</strong></div>
+      <div><span>gear</span><strong id="gear">—</strong></div>
+      <div><span>style</span><strong id="style">—</strong></div>
+      <div><span>x</span><strong id="px">—</strong></div>
+      <div><span>y</span><strong id="py">—</strong></div>
+      <div><span>z</span><strong id="pz">—</strong></div>
+      <div><span>yaw</span><strong id="yaw">—</strong></div>
+      <div><span>nav</span><strong id="nav">—</strong></div>
+      <div><span>imu</span><strong id="imu">—</strong></div>
+    </div>
+    <div class="rc">RC <strong id="rc">0.00 0.00 0.00</strong></div>
+    <div class="keys">
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 前后左右</div>
+      <div><kbd>Q</kbd><kbd>E</kbd> 转向 · <kbd>↑</kbd><kbd>↓</kbd> 俯仰</div>
+      <div><kbd>Space</kbd> 速度归零</div>
+      <div><kbd>T</kbd> 站起来 · <kbd>L</kbd> 趴下 · <kbd>Esc</kbd> 紧急停止</div>
+      <div style="margin-top:6px">按住发送，松开归零。左边是前视相机。</div>
+    </div>
+    <div class="btns" id="modes"></div>
+    <div class="btns">
+      <button type="button" data-gear="2">低档</button>
+      <button type="button" data-gear="3">中档</button>
+      <button type="button" data-gear="4">高档</button>
+      <button type="button" data-style="2">爬行</button>
+      <button type="button" data-style="3">行走</button>
+      <button type="button" id="btnLevel">姿态回正</button>
+    </div>
+    <div class="log" id="log"></div>
+  </aside>
+</main>
+<script>
+const COMMANDS = [
+  ["初始化", 4, "INITIALIZED", false],
+  ["站起来", 5, "STANDING_LOCK", false],
+  ["趴下", 6, "LYING_LOCK", false],
+  ["全地形空载", 7, "OMNI_TERRAIN_UNLOADED", false],
+  ["全地形载重", 8, "OMNI_TERRAIN_LOADED", false],
+  ["身体摇摆", 9, "BODY_WEGGLE", false],
+  ["阻尼", 3, "DAMPING_MODE", true],
+  ["紧急停止", 2, "EMERGENCY_STOP", true],
+];
+const STATUS_ZH = {
+  UNINITIALIZED: "未初始化",
+  INITIALIZED: "已初始化",
+  EMERGENCY_STOP: "紧急停止",
+  DAMPING_MODE: "阻尼",
+  STANDING_LOCK: "站立锁定",
+  LYING_LOCK: "趴下锁定",
+  OMNI_TERRAIN_UNLOADED: "全地形空载",
+  OMNI_TERRAIN_LOADED: "全地形载重",
+  BODY_WEGGLE: "身体摇摆",
+};
+const GEAR_ZH = {2: "低档", 3: "中档", 4: "高档"};
+const STYLE_ZH = {2: "爬行", 3: "行走"};
+const SPEED_KEYS = new Set(["w", "a", "s", "d", "q", "e", "arrowleft", "arrowright"]);
+const PITCH_KEYS = new Set(["arrowup", "arrowdown"]);
+const TOPICS = ["d5w_localization_data", "d5w_localization_status", "d5w_navigation_status", "d5w_imu_data"];
+
+const pressed = new Set();
+const trail = [];
+let pose = null;
+let pitchHeld = 0;
+let streaming = false;
+let speedTimer = null;
+let speedBusy = false;
+let speedWant = null;
+let commandEpoch = 0;
+let polling = false;
+
+const logEl = document.getElementById("log");
+function log(msg) {
+  const t = new Date().toLocaleTimeString();
+  logEl.textContent = `[${t}] ${msg}\n` + logEl.textContent;
+}
+
+function speedFromKeys() {
+  let x = 0, y = 0, yaw = 0;
+  const v = 0.5;
+  if (pressed.has("w")) x += v;
+  if (pressed.has("s")) x -= v;
+  if (pressed.has("a") || pressed.has("arrowleft")) y += v;
+  if (pressed.has("d") || pressed.has("arrowright")) y -= v;
+  if (pressed.has("q")) yaw -= v;
+  if (pressed.has("e")) yaw += v;
+  return {x, y, yaw};
+}
+
+function pitchFromKeys() {
+  let pitch = 0;
+  if (pressed.has("arrowup")) pitch += 0.15;
+  if (pressed.has("arrowdown")) pitch -= 0.15;
+  return pitch;
+}
+
+function showRc() {
+  const s = speedFromKeys();
+  document.getElementById("rc").textContent = `${s.x.toFixed(2)} ${s.y.toFixed(2)} ${s.yaw.toFixed(2)}`;
+}
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body || {}),
+  });
+  const data = await response.json().catch(() => ({}));
+  return {ok: response.ok, data};
+}
+
+async function sendCommand(type, label, danger) {
+  if (danger && !window.confirm(label + "会改变电机状态。确认发送？")) return;
+  try {
+    const {ok, data} = await postJson("/v1/locomotion/command", {commandType: type});
+    log(ok ? (data.errorMsg || label + "已接受") : (data.error || label + "没有发出去"));
+  } catch (err) {
+    log(label + "没有发出去");
+  }
+}
+
+async function pushSpeed(body, announce, epoch) {
+  speedWant = {body, announce, epoch};
+  if (speedBusy) return;
+  speedBusy = true;
+  try {
+    while (speedWant) {
+      const job = speedWant;
+      speedWant = null;
+      if (job.epoch !== commandEpoch) continue;
+      try {
+        const {ok, data} = await postJson("/v1/locomotion/speed", job.body);
+        if (job.epoch !== commandEpoch) continue;
+        if (!ok) log(data.error || "速度没有发出去");
+        else if (job.announce) log("速度已归零");
+      } catch (err) {
+        if (job.epoch === commandEpoch) log("速度没有发出去");
+      }
+    }
+  } finally {
+    speedBusy = false;
+    if (speedWant) {
+      const job = speedWant;
+      speedWant = null;
+      pushSpeed(job.body, job.announce, job.epoch);
+    }
+  }
+}
+
+function syncSpeed() {
+  const s = speedFromKeys();
+  showRc();
+  const live = s.x || s.y || s.yaw;
+  if (live) {
+    streaming = true;
+    if (!speedTimer) {
+      speedTimer = setInterval(() => {
+        if (!streaming) return;
+        pushSpeed(speedFromKeys(), false, commandEpoch);
+      }, 100);
+    }
+    pushSpeed(s, false, commandEpoch);
+    return;
+  }
+  if (!streaming) return;
+  commandEpoch += 1;
+  streaming = false;
+  if (speedTimer) { clearInterval(speedTimer); speedTimer = null; }
+  pushSpeed({x: 0, y: 0, yaw: 0}, true, commandEpoch);
+}
+
+async function syncPitch() {
+  const pitch = pitchFromKeys();
+  if (pitch === pitchHeld) return;
+  pitchHeld = pitch;
+  try {
+    const {ok, data} = await postJson("/v1/locomotion/posture", {roll: 0, pitch});
+    log(ok ? (pitch ? "俯仰已发出" : "俯仰已归零") : (data.error || "姿态没有发出去"));
+  } catch (err) {
+    log("姿态没有发出去");
+  }
+}
+
+const modes = document.getElementById("modes");
+for (const [label, type, status, danger] of COMMANDS) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.dataset.status = status;
+  if (danger) button.className = "danger";
+  button.addEventListener("click", () => sendCommand(type, label, danger));
+  modes.appendChild(button);
+}
+for (const button of document.querySelectorAll("[data-gear]")) {
+  button.addEventListener("click", async () => {
+    const speedGear = Number(button.dataset.gear);
+    try {
+      const {ok, data} = await postJson("/v1/locomotion/gear", {speedGear});
+      log(ok ? "档位已发出" : (data.error || "档位没有发出去"));
+    } catch (err) {
+      log("档位没有发出去");
+    }
+  });
+}
+for (const button of document.querySelectorAll("[data-style]")) {
+  button.addEventListener("click", async () => {
+    const style = Number(button.dataset.style);
+    try {
+      const {ok, data} = await postJson("/v1/locomotion/style", {style});
+      log(ok ? "步态已发出" : (data.error || "步态没有发出去"));
+    } catch (err) {
+      log("步态没有发出去");
+    }
+  });
+}
+document.getElementById("btnLevel").addEventListener("click", async () => {
+  pitchHeld = 0;
+  pressed.delete("arrowup");
+  pressed.delete("arrowdown");
+  try {
+    const {ok, data} = await postJson("/v1/locomotion/posture", {roll: 0, pitch: 0});
+    log(ok ? "姿态已回正" : (data.error || "姿态没有发出去"));
+  } catch (err) {
+    log("姿态没有发出去");
+  }
+});
+
+window.addEventListener("keydown", (ev) => {
+  const k = ev.key.toLowerCase();
+  if (ev.repeat) return;
+  if (SPEED_KEYS.has(k) || PITCH_KEYS.has(k) || k === " ") ev.preventDefault();
+  if (k === "t") { sendCommand(5, "站起来", false); return; }
+  if (k === "l") { sendCommand(6, "趴下", false); return; }
+  if (k === "escape") { sendCommand(2, "紧急停止", true); return; }
+  if (k === " " || k === "spacebar") {
+    pressed.clear();
+    syncPitch();
+    syncSpeed();
+    return;
+  }
+  if (!SPEED_KEYS.has(k) && !PITCH_KEYS.has(k)) return;
+  pressed.add(k);
+  if (PITCH_KEYS.has(k)) syncPitch();
+  if (SPEED_KEYS.has(k)) syncSpeed();
+});
+window.addEventListener("keyup", (ev) => {
+  const k = ev.key.toLowerCase();
+  if (!pressed.delete(k)) return;
+  if (PITCH_KEYS.has(k)) syncPitch();
+  if (SPEED_KEYS.has(k)) syncSpeed();
+});
+window.addEventListener("blur", () => {
+  if (!pressed.size && !streaming) return;
+  pressed.clear();
+  syncPitch();
+  syncSpeed();
+});
+window.addEventListener("pagehide", () => {
+  if (!streaming) return;
+  commandEpoch += 1;
+  streaming = false;
+  fetch("/v1/locomotion/speed", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({x: 0, y: 0, yaw: 0}),
+    keepalive: true,
+  });
+});
+
+function yawOf(orientation) {
+  if (!Array.isArray(orientation) || orientation.length < 4) return 0;
+  const x = Number(orientation[0]);
+  const y = Number(orientation[1]);
+  const z = Number(orientation[2]);
+  const w = Number(orientation[3]);
+  if (![x, y, z, w].every(Number.isFinite)) return 0;
+  return Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+}
+
+function ingest(sample) {
+  const body = sample && sample.json;
+  if (!body || !Array.isArray(body.position) || body.position.length < 2) return;
+  const x = Number(body.position[0]);
+  const y = Number(body.position[1]);
+  const z = Number(body.position.length > 2 ? body.position[2] : 0);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const yaw = yawOf(body.orientation);
+  let last = null;
+  for (let i = trail.length - 1; i >= 0; i -= 1) {
+    if (trail[i]) { last = trail[i]; break; }
+  }
+  if (!last) trail.push({x, y});
+  else {
+    const step = Math.hypot(x - last.x, y - last.y);
+    if (step > 8) trail.push(null);
+    if (step >= 0.03) trail.push({x, y});
+  }
+  if (trail.length > 3000) trail.splice(0, trail.length - 3000);
+  pose = {x, y, z: Number.isFinite(z) ? z : 0, yaw};
+}
+
+async function refresh() {
+  if (polling) return;
+  polling = true;
+  try {
+    const response = await fetch("/v1/state");
+    if (!response.ok) return;
+    const state = await response.json();
+    const matched = state.matched && state.matched.d5w_locomotion_command_request;
+    const link = document.getElementById("linkBadge");
+    link.textContent = matched ? "SDK ok" : "link…";
+    link.className = matched ? "badge ok" : "badge";
+    const status = state.queries.status || {};
+    const name = status.statusName || "";
+    const mode = document.getElementById("modeBadge");
+    mode.textContent = STATUS_ZH[name] || "—";
+    mode.className = "badge " + (name === "EMERGENCY_STOP" || name === "DAMPING_MODE" ? "fly" : "lock");
+    document.getElementById("status").textContent = name || "—";
+    for (const button of document.querySelectorAll("#modes button")) {
+      button.classList.toggle("on", button.dataset.status === name);
+    }
+    const battery = (state.queries.battery && state.queries.battery.json) || {};
+    const life = typeof battery.batteryLife === "number" ? Math.round(battery.batteryLife * 100) + "%" : "—";
+    document.getElementById("bat").textContent = life;
+    const gear = state.queries.gear && state.queries.gear.json;
+    const gearOk = gear && gear.errorCode === 2;
+    document.getElementById("gear").textContent = gearOk ? (GEAR_ZH[gear.speedGear] || gear.speedGear) : "—";
+    document.getElementById("gearBadge").textContent = gearOk ? (GEAR_ZH[gear.speedGear] || "档位") : "档位…";
+    const style = state.queries.style && state.queries.style.json;
+    const styleOk = style && style.errorCode === 2;
+    document.getElementById("style").textContent = styleOk ? (STYLE_ZH[style.style] || style.style) : (style && style.errorCode === 4 ? "超时" : "—");
+    const telemetry = state.telemetry || {};
+    ingest(telemetry.d5w_localization_data);
+    if (pose) {
+      const deg = (pose.yaw * 180 / Math.PI).toFixed(1);
+      document.getElementById("px").textContent = pose.x.toFixed(2);
+      document.getElementById("py").textContent = pose.y.toFixed(2);
+      document.getElementById("pz").textContent = pose.z.toFixed(2);
+      document.getElementById("yaw").textContent = deg + "°";
+      document.getElementById("osd").textContent =
+        `LOC  x ${pose.x.toFixed(2)}  y ${pose.y.toFixed(2)}  z ${pose.z.toFixed(2)}  yaw ${deg}°`;
+    }
+    const nav = telemetry.d5w_navigation_status && telemetry.d5w_navigation_status.json;
+    document.getElementById("nav").textContent = nav && nav.status != null ? String(nav.status) : "—";
+    const imu = telemetry.d5w_imu_data && telemetry.d5w_imu_data.json;
+    document.getElementById("imu").textContent = imu ? "ok" : "无数据";
+  } catch (err) {
+    document.getElementById("linkBadge").textContent = "status err";
+  } finally {
+    polling = false;
+  }
+}
+
+const cam = document.getElementById("cam");
+function refreshCam() {
+  cam.src = "/snapshot.jpg?t=" + Date.now();
+}
+cam.onload = () => { setTimeout(refreshCam, 80); };
+cam.onerror = () => { setTimeout(refreshCam, 400); };
+refreshCam();
+
+showRc();
+log("console ready");
+refresh();
+setInterval(refresh, 250);
+</script>
+</body>
+</html>

@@ -14,7 +14,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -139,17 +139,36 @@ def camera_points(depth: np.ndarray, hfov_deg: float, vfov_deg: float, pool: int
     return pts[ok]
 
 
-def tube_clearance_m(points: np.ndarray, direction, radius_m: float) -> float:
-    """Distance along ``direction`` to the first point within ``radius_m`` of that ray."""
+def tube_clearance_m(points: np.ndarray, direction, radius_m: float, tan_half: float = 0.0) -> float:
+    """Distance along ``direction`` to the first point within ``radius_m`` of that ray.
+
+    ``tan_half`` is the tangent of the pooled cell's half-angle. A far cell is
+    wider than the tube, so the cell that covers the axis is counted when its
+    footprint reaches the tube, not only when its centre lies inside it.
+    """
     u = np.asarray(direction, dtype=np.float64)
     n = float(np.linalg.norm(u))
     if n < 1e-9 or len(points) == 0:
         return float("inf")
     u = u / n
-    t = points @ u
-    r2 = np.einsum("ij,ij->i", points, points) - t * t
-    hit = (t > 0.0) & (r2 < float(radius_m) ** 2)
-    return float(t[hit].min()) if np.any(hit) else float("inf")
+    pts = np.asarray(points, np.float64)
+    t = pts @ u
+    r2 = np.einsum("ij,ij->i", pts, pts) - t * t
+    rad = float(radius_m) + np.linalg.norm(pts, axis=1) * float(tan_half)
+    hit = (t > 0.0) & (r2 < rad * rad)
+    if not np.any(hit):
+        return float("inf")
+    # One pooled cell at a few metres is a depth speckle. A real surface that
+    # close fills the tube with several cells. Farther than this, one cell is
+    # kept: a distant plane can be narrower than the tube.
+    near_m, support_m, need = 12.0, 4.0, 3
+    distances = np.sort(t[hit])
+    for i, dist in enumerate(distances):
+        if float(dist) >= near_m:
+            return float(dist)
+        if int(np.searchsorted(distances, float(dist) + support_m, side="right")) - i >= need:
+            return float(dist)
+    return float("inf")
 
 
 def motion_allow_m(
@@ -235,6 +254,17 @@ class CarlaEnvConfig:
     # 0 keeps the first-order response only. A positive value caps the 3-D
     # velocity change per step, for example 2 g.
     max_accel_mps2: float = 0.0
+    # The step flies the command from this many steps earlier; the planner is not told.
+    cmd_delay_steps: int = 0
+    # Horizontal wind, an Ornstein-Uhlenbeck process with this standard deviation per
+    # axis and correlation time. The drone's velocity is air-relative; the state
+    # reports ground velocity.
+    wind_mps: float = 0.0
+    wind_tau_s: float = 3.0
+    # If >0, the autopilot's ground-velocity loop estimates the wind with this time
+    # constant and cancels it, so only the estimate error moves the drone. 0 leaves
+    # the wind uncompensated.
+    wind_comp_tau_s: float = 0.0
     # Forward clip. 5 m/s matches MAX_BODY_VELOCITY. A cruise run can raise it
     # without changing the consequence model's trained action range.
     max_fwd_mps: float = 5.0
@@ -272,6 +302,10 @@ class CarlaDroneEnv:
         self._spawn_note = ""
         self._align_i = 0
         self.aligned_yaw: Optional[float] = None
+        self._cmd_queue: List[np.ndarray] = []
+        self._wind = np.zeros(2, dtype=np.float64)
+        self._wind_est = np.zeros(2, dtype=np.float64)
+        self._wind_rng = np.random.default_rng(int(self.config.seed) + 7919)
 
     def _connect(self) -> Any:
         if self._world is not None:
@@ -447,6 +481,10 @@ class CarlaDroneEnv:
         self._yaw = float(yaw0)
         self._vx = self._vy = self._vz = 0.0
         self._contact = {}
+        self._cmd_queue = []
+        self._wind = self._wind_rng.normal(0.0, float(self.config.wind_mps), size=2) \
+            if float(self.config.wind_mps) > 0.0 else np.zeros(2, dtype=np.float64)
+        self._wind_est = self._wind.copy() if float(self.config.wind_comp_tau_s) > 0.0 else np.zeros(2)
         self._world.get_spectator().set_transform(self._transform())
         if self._rgb_cam is None:
             for _ in range(2):
@@ -494,6 +532,10 @@ class CarlaDroneEnv:
             limits = np.array(limits, copy=True)
             limits[0] = max(float(limits[0]), cap * dt)
         cmd = clip_body_delta(action, limits)
+        delay = int(self.config.cmd_delay_steps)
+        if delay > 0:
+            self._cmd_queue.append(cmd)
+            cmd = self._cmd_queue.pop(0) if len(self._cmd_queue) > delay else np.zeros_like(cmd)
         cvx, cvy, cvz_ned, _yaw_rate = body_delta_to_velocity_ned(cmd, self._yaw, dt)
         # First-order velocity response. Without it a brake command (minus the
         # current velocity) flips the sign every step and the speed never drops.
@@ -503,7 +545,15 @@ class CarlaDroneEnv:
         vz_ned = -vz
         yaw0 = float(self._yaw)
         self._yaw = math.atan2(math.sin(self._yaw + float(cmd[3])), math.cos(self._yaw + float(cmd[3])))
-        nxt = np.array([self._x + vx * dt, self._y + vy * dt, self._z + vz * dt], dtype=np.float64)
+        sigma = float(self.config.wind_mps)
+        if sigma > 0.0:
+            k = math.exp(-dt / max(float(self.config.wind_tau_s), 1e-6))
+            self._wind = k * self._wind + sigma * math.sqrt(1.0 - k * k) * self._wind_rng.normal(size=2)
+            tau = float(self.config.wind_comp_tau_s)
+            if tau > 0.0:
+                self._wind_est = self._wind_est + min(1.0, dt / tau) * (self._wind - self._wind_est)
+        wx, wy = (float(v) for v in self._wind - self._wind_est)
+        nxt = np.array([self._x + (vx + wx) * dt, self._y + (vy + wy) * dt, self._z + vz * dt], dtype=np.float64)
         here = np.array([self._x, self._y, self._z], dtype=np.float64)
         hit = self._ray(here, nxt)
         if hit is None and self.config.depth_block:
@@ -604,7 +654,8 @@ class CarlaDroneEnv:
 
     def observe_state(self) -> np.ndarray:
         return np.array(
-            [self._x, self._y, self._z, self._vx, self._vy, self._vz, self._yaw],
+            [self._x, self._y, self._z, self._vx + float(self._wind[0] - self._wind_est[0]),
+             self._vy + float(self._wind[1] - self._wind_est[1]), self._vz, self._yaw],
             dtype=np.float32,
         )
 

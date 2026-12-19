@@ -15,9 +15,12 @@ def _json(obj: Any) -> bytes:
     return json.dumps(obj, ensure_ascii=False).encode("utf-8")
 
 
-def build_facade(config: Optional[str] = None, *, load_parser: bool = True) -> Facade:
+def build_facade(config: Optional[str] = None, *, load_parser: bool = True,
+                 calib: Optional[str] = None) -> Facade:
+    from ..backends.d5_camera import D5FrontCamera
+
     parser = make_parser(config) if load_parser else make_parser(None)
-    return Facade(parser, GroundAdapter(), AirAdapter(), LinkAdapter())
+    return Facade(parser, GroundAdapter(), AirAdapter(), LinkAdapter(), D5FrontCamera(calib))
 
 
 def serve(facade: Facade, host: str = "0.0.0.0", port: int = 8100) -> ThreadingHTTPServer:
@@ -58,6 +61,10 @@ def serve(facade: Facade, host: str = "0.0.0.0", port: int = 8100) -> ThreadingH
                 if not facade.link:
                     return self._reply(503, {"error": "link offline"})
                 return self._reply(200, facade.link.status())
+            if path == "/v1/camera/status":
+                if not facade.camera:
+                    return self._reply(503, {"error": "camera offline"})
+                return self._reply(200, facade.camera.status().to_dict())
             self._reply(404, {"error": "not found"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -87,6 +94,15 @@ def serve(facade: Facade, host: str = "0.0.0.0", port: int = 8100) -> ThreadingH
                     if not facade.link:
                         return self._reply(503, {"error": "link offline"})
                     return self._reply(200, facade.link.cmd(body))
+                if path == "/v1/camera/grab":
+                    if not facade.camera:
+                        return self._reply(503, {"error": "camera offline"})
+                    rec = facade.camera.grab(str(body.get("save_dir") or ""))
+                    return self._reply(200 if rec.ok else 502, rec.to_dict())
+                if path == "/v1/camera/tune":
+                    if not facade.camera:
+                        return self._reply(503, {"error": "camera offline"})
+                    return self._reply(200, facade.camera.tune(body).to_dict())
             except ValueError as exc:
                 return self._reply(422, {"error": str(exc)})
             self._reply(404, {"error": "not found"})
